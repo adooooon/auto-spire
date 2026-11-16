@@ -1,9 +1,9 @@
 """Checks for the combat env's loop guard and the run policy env. Run from agent/: python test_run_env.py"""
 from env import END_TURN, STS2CombatEnv
 from env import N_ACTIONS as COMBAT_ACTIONS, OBS_DIM as COMBAT_OBS, POTION_ACTION, MAX_ENEMIES, _encode, random_relics
-from sim.relics import RELIC_IDS
+from sim.relics import COMBAT_RELICS, RELIC_IDS
 from sim.potions import POTION_IDS
-assert COMBAT_OBS == 3559 + 19 * 17 + 6 and COMBAT_ACTIONS == 402 + 2 * 19  # plan 2c task 1: +19 card ids (12 curses, 5 Ancient cards, Luminesce, Soot: 17 obs, 2 actions each) and Shaped Rock (+1 potion id: 5 slots + 1 = 6 obs). Before that: 3474 -> 3559 and 392 -> 402 in plan 2b task 4: +5 status card ids (Beckon, Burn, Debris, Wither, Void), 17 per card one-hot, +10 actions for the 2 card prompts. 3321 -> 3474 in plan 2b task 3: + the potion prompt block (9 sources, picks left, 143 draw options). 3302 -> 3321 in plan 2b task 2: +7 player powers, +2 enemy powers x 6 slots. 48 potion ids (was 12): +5 slots x 36. + the colorless prompts (3 kinds, 3 generated one-hots, 7 sources; 3 + 1 + 143 + 1 actions), + the upgrade prompt and True Grit / Armaments as its sources, + 53 colorless cards, RetainHandPower and the 14 colorless powers
+assert COMBAT_OBS == 3559 + 19 * 17 + 6 + (len(RELIC_IDS) - 108) + 2 and COMBAT_ACTIONS == 402 + 2 * 19  # plan 2c task 1: +19 card ids (12 curses, 5 Ancient cards, Luminesce, Soot: 17 obs, 2 actions each) and Shaped Rock (+1 potion id: 5 slots + 1 = 6 obs). Before that: 3474 -> 3559 and 392 -> 402 in plan 2b task 4: +5 status card ids (Beckon, Burn, Debris, Wither, Void), 17 per card one-hot, +10 actions for the 2 card prompts. 3321 -> 3474 in plan 2b task 3: + the potion prompt block (9 sources, picks left, 143 draw options). 3302 -> 3321 in plan 2b task 2: +7 player powers, +2 enemy powers x 6 slots. 48 potion ids (was 12): +5 slots x 36. + the colorless prompts (3 kinds, 3 generated one-hots, 7 sources; 3 + 1 + 143 + 1 actions), + the upgrade prompt and True Grit / Armaments as its sources, + 53 colorless cards, RetainHandPower and the 14 colorless powers
 from env import CHOICE_FEATURES, POTION_FEATURES, POTION_PROMPT_FEATURES, PROMPT_FEATURES, RELIC_FEATURES, UPGRADE_FEATURES
 POT0 = COMBAT_OBS - POTION_PROMPT_FEATURES - PROMPT_FEATURES - UPGRADE_FEATURES - CHOICE_FEATURES - RELIC_FEATURES  # where the relic block starts
 from sim.engine import SimClient, SimLoopError
@@ -52,14 +52,15 @@ for i in range(5000):
     cap = {"pen_nib": 9, "nunchaku": 9, "tuning_fork": 9, "happy_flower": 2, "pendulum": 2, "joss_paper": 4, "lizard_used": 1, "tea_set": 1}
     assert all(k in cap and 0 <= v <= cap[k] and owner.get(k, k.upper()) in r for k, v in st.items()), (r, st)
     seen |= r
-assert seen == set(RELIC_IDS) and {0, 6} <= sizes
+assert seen == COMBAT_RELICS and {0, 6} <= sizes
 
 from run_env import CARD_INDEX, COLORLESS_OBS, SHOP_COLORLESS_ACTION, EVENT_OBS, N_ACTIONS, OBS_DIM, PICK, REMOVE, SHOP, SHOP_LEAVE, SHOP_REMOVE, UPGRADE_OBS, RunPolicyEnv
 from sim.act import Shop
 
 from run_env import SHOP_RELIC, potion_take_action, drink_action, POTION_TAKE_2, DRINK_2
 
-assert N_ACTIONS == 339 + 2 * 19 and OBS_DIM == 2067 + 324 + COLORLESS_OBS + 8 * 19 + 9 == 2067 + 324 + 2 * (len(CARD_INDEX) + 3) + 8 * 19 + 9  # plan 2c task 1: +19 card ids (2 actions, 8 obs + 2 colorless each), +1 potion id (9 obs). Before that: plan 2b task 4: +5 status card ids: +10 actions, +40 obs (329 / 2027 before). 48 potion ids (was 12): +36 per one-hot, 9 of them in the run obs (3 slots, drop, 3 shop, 2 belt slots), 5 in the combat. colorless shop slots: +2 actions, 2 x (card one-hot + price, affordable, upgraded) obs. +53 colorless card ids (was 221 / 1603). Act 2: 3 more bosses, an act flag, 2 more card ids; Armaments adds 1 action, 7 obs;  11 relics modeled in Task 4: +11 relic obs in the combat env, +44 in the run env; rest: 3 + 90 actions, 5 + 90 + 5 obs
+from sim.act import SHOP_RELICS as _SR  # noqa: E402
+assert N_ACTIONS == 339 + 2 * 19 and OBS_DIM == 2067 + 324 + COLORLESS_OBS + 8 * 19 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR) == 2067 + 324 + 2 * (len(CARD_INDEX) + 3) + 8 * 19 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR)  # plan 2c task 1: +19 card ids (2 actions, 8 obs + 2 colorless each), +1 potion id (9 obs). Before that: plan 2b task 4: +5 status card ids: +10 actions, +40 obs (329 / 2027 before). 48 potion ids (was 12): +36 per one-hot, 9 of them in the run obs (3 slots, drop, 3 shop, 2 belt slots), 5 in the combat. colorless shop slots: +2 actions, 2 x (card one-hot + price, affordable, upgraded) obs. +53 colorless card ids (was 221 / 1603). Act 2: 3 more bosses, an act flag, 2 more card ids; Armaments adds 1 action, 7 obs;  11 relics modeled in Task 4: +11 relic obs in the combat env, +44 in the run env; rest: 3 + 90 actions, 5 + 90 + 5 obs
 
 # Smoke: random run decisions + random combat. Masks never empty, obs in bounds, every run ends.
 renv, rng, floors = RunPolicyEnv(), np.random.default_rng(0), []
@@ -171,7 +172,7 @@ from sim.potions import POTION_IDS
 
 cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=1), heal=False, episodes_per_restart=10**9)
 cenv._episode_count = 1
-assert cenv.action_space.n == COMBAT_ACTIONS == 402 + 2 * 19 and COMBAT_OBS == 3559 + 19 * 17 + 6
+assert cenv.action_space.n == COMBAT_ACTIONS == 402 + 2 * 19 and COMBAT_OBS == 3559 + 19 * 17 + 6 + (len(RELIC_IDS) - 108) + 2
 # Review focus 1: live play (no potionSlots in /combat) never offers a potion.
 cenv._combat = {"player": {"hand": []}, "enemies": [{"isAlive": True, "combatId": 1}, {"isAlive": True, "combatId": 2}]}
 assert not cenv.action_masks()[POTION_ACTION:].any()
@@ -242,7 +243,7 @@ assert renv.used["FIRE_POTION"] == 1 and sum(renv.used.values()) + len(held) == 
 
 # --- Relics (sub-project 3) ---
 from sim.act import SHOP_RELICS
-from sim.relics import NOT_MODELED
+from sim.relics import INERT_RELICS
 
 assert POTION_TAKE_2 == SHOP_RELIC + SHOP_RELICS and DRINK_2 == POTION_TAKE_2 + 2
 assert [potion_take_action(i) for i in range(5)] == [POTION_TAKE + i for i in range(3)] + [POTION_TAKE_2, POTION_TAKE_2 + 1]
@@ -267,7 +268,7 @@ for _ in range(5):
 assert renv.decision == "shop" and renv.run.gold == 800
 
 # Masks: unmodeled relic never legal; unaffordable relic masked; Membership Card halves entries (mask and obs).
-unm = sorted(NOT_MODELED)[0]
+unm = sorted(INERT_RELICS)[0]
 renv = shop_env([unm, "MEMBERSHIP_CARD", "POTION_BELT"], [10, 100, 120], 110)
 assert renv.action_masks()[SHOP_RELIC:SHOP_RELIC + 3].tolist() == [False, True, False]
 renv.step(SHOP_RELIC + 1)
@@ -412,7 +413,7 @@ assert done
 # Report: the honesty line counts per source from relic_log.
 line = runmod.honesty([{"relic_log": [("VAJRA", "elite"), ("LANTERN", "elite"), ("RAZOR_TOOTH", "treasure"), ("ORRERY", "shop")]}])
 assert line == ("honesty: elite n=2 common=100% uncommon=0% rare=0% unmodeled=0% (expect 50/33/17, 11.6) | "
-                "treasure n=1 common=0% uncommon=0% rare=100% unmodeled=100% (expect 50/33/17, 12.3) | bought n=1"), line
+                "treasure n=1 common=0% uncommon=0% rare=100% unmodeled=0% (expect 50/33/17, 12.3) | bought n=1"), line
 
 print("run env checks ok")
 
@@ -986,7 +987,7 @@ assert _power(_e(("PanachePower", 3), ("AutomationPower", 2)), "PanachePower") =
 _c = {"player": {"hp": 50, "maxHp": 80, "block": 0, "energy": 3, "hand": [], "powers": [{"name": n, "amount": a} for n, a in
       [("AutomationPower", 2), ("PanachePower", 3), ("RollingBoulderPower", 5), ("TheBombPower", 3), ("StrengthPower", 2)]]},
       "enemies": [{"isAlive": True, "hp": 40, "maxHp": 40, "block": 0, "powers": [{"name": "VulnerablePower", "amount": 2}], "intents": []}]}
-assert hashlib.md5(np.asarray(_encode(_c)).tobytes()).hexdigest() == "7479165cc57a5cb2e422225b73303206"  # re-recorded for plan 2c task 1 (+19 card ids, Shaped Rock, CorruptionPower; the md5 before was fbdc3d10cbd7cf531d1c476704f873db). Earlier: re-recorded for plan 2b task 4 (+5 status card ids; the md5 before was 7b0eb826bb10abb6e432e99d50fc48f9). Earlier: re-recorded when the potion ids went from 12 to 48, for plan 2b task 2 (+7 player and 2 x 6 enemy powers) and task 3 (+153 potion prompt columns, the last); each time the values are unchanged (the old md5s fdb31545... and 72e91298... are this vector minus the new columns)
+assert hashlib.md5(np.asarray(_encode(_c)).tobytes()).hexdigest() == "9f21a7a0ba20395903063318483281a2"  # re-recorded for plan 2c task 2 (+65 relic ids, +2 relic prompt sources; was 7479165cc57a5cb2e422225b73303206). Before, for plan 2c task 1 (+19 card ids, Shaped Rock, CorruptionPower; the md5 before was fbdc3d10cbd7cf531d1c476704f873db). Earlier: re-recorded for plan 2b task 4 (+5 status card ids; the md5 before was 7b0eb826bb10abb6e432e99d50fc48f9). Earlier: re-recorded when the potion ids went from 12 to 48, for plan 2b task 2 (+7 player and 2 x 6 enemy powers) and task 3 (+153 potion prompt columns, the last); each time the values are unchanged (the old md5s fdb31545... and 72e91298... are this vector minus the new columns)
 print("training deck checks ok")
 
 # Potions in the run (plan 2b task 5).

@@ -190,7 +190,7 @@ assert run.potions[0] == "BLOCK_POTION" and run.potion_drop is None
 
 # Relics: rarity roll, bags, shop stock, buying, elite and treasure drops.
 from .act import roll_relic_rarity
-from .relics import IRONCLAD_RELICS, NOT_IN_SHOPS, NOT_MODELED, RELIC_POOL, RELICS, relic_rarity
+from .relics import IRONCLAD_RELICS, NOT_IN_SHOPS, INERT_RELICS, RELIC_POOL, RELICS, relic_rarity
 
 rng = random.Random(0)
 rolls = Counter(roll_relic_rarity(rng) for _ in range(20000))
@@ -218,7 +218,7 @@ for seed in range(200):
     assert not set(s.relics) & NOT_IN_SHOPS and len(set(s.relics)) == 3 and relic_rarity(s.relics[2]) == "SHOP"
     assert all(band[relic_rarity(r)][0] <= p <= band[relic_rarity(r)][1] for r, p in zip(s.relics, s.relic_prices))
     stocked |= set(s.relics)
-assert stocked & NOT_MODELED
+assert stocked & INERT_RELICS
 run = Run(random.Random(9))
 run.shop = Shop([None] * 5, [0] * 5, 75, relics=["ANCHOR", "KIFUDA", None], relic_prices=[175, 175, 0])
 run.gold = 174

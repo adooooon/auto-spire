@@ -35,7 +35,7 @@ from grow import insert_map
 from sim.cards import CARDS, CHOICE_CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, COMMONS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, is_upgraded, starter_deck, upgrade
 from sim.engine import ENEMY_PW, HIVE_ENCOUNTERS, MONSTERS, SimLoopError
 from sim.potions import MAX_POTION_SLOTS, POTION_IDS, POTION_SLOTS, USABLE
-from sim.relics import RELIC_IDS
+from sim.relics import COMBAT_RELICS, RELIC_IDS, RELIC_POOL
 
 MAX_HAND = 10
 MAX_ENEMIES = 6  # OvicopterNormal.Slots
@@ -97,7 +97,8 @@ GENERATED_OPTIONS = 3
 PROMPT_FEATURES = len(PROMPT_KINDS) + GENERATED_OPTIONS * len(CARD_IDS) + len(COLORLESS_PROMPT_CARDS)
 # Appended last (plan 2b): which potion asked, a hand_multi's picks left / 10, and a draw prompt's offered cards by id.
 POTION_PROMPTS = ("ATTACK_POTION", "SKILL_POTION", "POWER_POTION", "COLORLESS_POTION", "GAMBLERS_BREW", "ASHWATER",
-                  "TOUCH_OF_INSANITY", "DROPLET_OF_PRECOGNITION", "LIQUID_MEMORIES")
+                  "TOUCH_OF_INSANITY", "DROPLET_OF_PRECOGNITION", "LIQUID_MEMORIES",
+                  "TOOLBOX", "GAMBLING_CHIP")  # plan 2c: the relics whose turn-1 prompts open before the first card
 POTION_PROMPT_FEATURES = len(POTION_PROMPTS) + 1 + len(CARD_IDS)
 OBS_DIM = (MAX_HAND * CARD_FEATURES + PLAYER_FEATURES + PILE_FEATURES + MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES
            + RELIC_FEATURES + CHOICE_FEATURES + UPGRADE_FEATURES + PROMPT_FEATURES + POTION_PROMPT_FEATURES)
@@ -143,6 +144,10 @@ NEW_CARDS = {"BECKON", "BURN", "DEBRIS", "WITHER", "VOID", "CLUMSY", "DEBT", "DE
 NEW_POWERS = {"ClarityPower", "DuplicationPower", "RadiancePower", "RegenPower", "GigantificationPower", "BufferPower", "RitualPower", "CorruptionPower"}  # CorruptionPower: plan 2c
 
 
+# a part 3 model's RELIC_IDS: the pool minus the 14 relics the sim did not model then (plan 2c models some and adds the Ancient relics)
+OLD_RELIC_IDS = sorted({r for ids in RELIC_POOL.values() for r in ids} - {
+    "RAZOR_TOOTH", "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "GAMBLING_CHIP", "DOLLYS_MIRROR",
+    "DINGY_RUG", "TOOLBOX", "LASTING_CANDY", "PETRIFIED_TOAD", "MINIATURE_TENT", "MYSTIC_LIGHTER"})
 OLD_POTION_IDS = ("BLOCK_POTION", "BLOOD_POTION", "DEXTERITY_POTION", "ENERGY_POTION", "EXPLOSIVE_AMPOULE", "FIRE_POTION",
                   "FLEX_POTION", "SPEED_POTION", "STRENGTH_POTION", "SWIFT_POTION", "VULNERABLE_POTION", "WEAK_POTION")  # a part 3 model's POTION_IDS
 
@@ -156,7 +161,7 @@ def combat_maps() -> tuple[list[int], list[int]]:
     obs = insert_map([6, "cards"] * MAX_HAND + [14, (old_powers, PLAYER_POWERS)] + ["cards"] * 3
                      + [ENEMY_FEATURES - 2, ("skip", 2)] * MAX_ENEMIES  # each enemy's last 2 ENEMY_PW (Shrink, Demise) are new
                      + [pots] * POTION_SLOTS + [2] + [pots] * (MAX_POTION_SLOTS - POTION_SLOTS)
-                     + [len(RELIC_IDS) + len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
+                     + [(OLD_RELIC_IDS, RELIC_IDS), len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
                      + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS)], old_cards, CARD_IDS)
     act = insert_map([CHOOSE_DISCARD, "cards", GENERATED_OPTIONS + 1, "cards", 1], old_cards, CARD_IDS)  # discard, generated + skip, draw, done
     return obs, act
@@ -193,8 +198,8 @@ def random_potions(rng: np.random.Generator, slots: int = POTION_SLOTS) -> list[
 
 
 def random_relics(rng: np.random.Generator) -> tuple[set[str], dict[str, int]]:
-    """0-6 random modeled relics with random carried counters, so timing relics get practice at every count."""
-    held = {str(r) for r in rng.choice(RELIC_IDS, rng.integers(0, 7), replace=False)}
+    """0-6 random relics with a combat effect, with random carried counters, so timing relics get practice at every count."""
+    held = {str(r) for r in rng.choice(sorted(COMBAT_RELICS), rng.integers(0, 7), replace=False)}
     owner = {"lizard_used": "LIZARD_TAIL", "tea_set": "VENERABLE_TEA_SET"}
     return held, {k: int(rng.integers(0, max(n, 2))) for k, n in RELIC_COUNTERS
                   if owner.get(k, k.upper()) in held}
@@ -370,6 +375,8 @@ class STS2CombatEnv(gym.Env):
                     random_relics(self.np_random) if self.random_decks else (set(), {}))
                 if set_relics:
                     set_relics(relics, state if state is not None else {})
+                    if self.relics is None:  # random-relic training: Seal of Gold needs some gold to spend (a run's fight sets its own)
+                        self.client._combat.gold = int(self.np_random.integers(0, 100)) if "SEAL_OF_GOLD" in relics else 0
                 set_potions = getattr(self.client, "set_potions", None)  # sim only
                 if set_potions:
                     set_potions(self.potions if self.potions is not None else

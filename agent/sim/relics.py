@@ -25,16 +25,62 @@ RELIC_POOL = {
              "MINIATURE_TENT", "MYSTIC_LIGHTER", "ORRERY", "PUNCH_DAGGER", "RINGING_TRIANGLE", "ROYAL_STAMP", "SCREAMING_FLAGON",
              "SLING_OF_COURAGE", "THE_ABACUS", "TOOLBOX", "WING_CHARM"),
 }
-# ponytail: Miniature Tent lets the player take every rest option; rest() takes one. Razor Tooth upgrades the deck copy of every
-# Attack/Skill played (the sim keeps in-combat upgrades off the deck). Add when the deck matters.
-NOT_MODELED = frozenset({
-    "RAZOR_TOOTH", "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM",
-    "GAMBLING_CHIP", "DOLLYS_MIRROR", "DINGY_RUG", "TOOLBOX", "LASTING_CANDY", "PETRIFIED_TOAD", "MINIATURE_TENT",
-    "MYSTIC_LIGHTER",
+# Neow (Neow.cs): GenerateInitialOptions' lists. NEOW_PAIRS are the three NextBool pairs in rng order (the first is skipped when
+# the curse is Large Capsule); NEOW_PARTNER maps a curse to the positive that leaves the list with it. Massive Scroll is never
+# offered in single player (IsAllowed: more than 1 player), so it is left out everywhere.
+NEOW_CURSE = ("CURSED_PEARL", "HEFTY_TABLET", "LARGE_CAPSULE", "LEAFY_POULTICE", "NEOWS_BONES", "PRECARIOUS_SHEARS", "SILKEN_TRESS",
+              "SILVER_CRUCIBLE")
+NEOW_POSITIVE = ("ARCANE_SCROLL", "BOOMING_CONCH", "FISHING_ROD", "GOLDEN_PEARL", "KALEIDOSCOPE", "LEAD_PAPERWEIGHT", "LOST_COFFER",
+                 "NEOWS_TORMENT", "NEW_LEAF", "PHIAL_HOLSTER", "PRECISE_SCISSORS", "SCROLL_BOXES", "WINGED_BOOTS")
+NEOW_PAIRS = (("LAVA_ROCK", "SMALL_CAPSULE"), ("NUTRITIOUS_OYSTER", "STONE_HUMIDIFIER"), ("NEOWS_TALISMAN", "POMANDER"))
+NEOW_PARTNER = {"CURSED_PEARL": "GOLDEN_PEARL", "HEFTY_TABLET": "ARCANE_SCROLL", "LEAFY_POULTICE": "NEW_LEAF",
+                "PRECARIOUS_SHEARS": "PRECISE_SCISSORS"}
+# Act 2's Ancients: (pool 1, pool 2, pool 3) as the source lists them before the conditional entries (Task 4 adds Orobas's
+# Prismatic Gem / Sea Glass and Touch of Orobas / Archaic Tooth, Pael's Claw / Tooth / Growth / Legion, Tezcatara's Nutritious Soup).
+ANCIENTS = {
+    "OROBAS": (("ELECTRIC_SHRYMP", "GLASS_EYE", "SAND_CASTLE"), ("ALCHEMICAL_COFFER", "DRIFTWOOD", "RADIANT_PEARL"), ()),
+    "PAEL": (("PAELS_FLESH", "PAELS_HORN", "PAELS_TEARS"), ("PAELS_WING",), ("PAELS_EYE", "PAELS_BLOOD")),
+    "TEZCATARA": (("VERY_HOT_COCOA", "YUMMY_COOKIE"), ("BIIIG_HUG", "STORYBOOK", "TOASTY_MITTENS"),
+                  ("GOLDEN_COMPASS", "PUMPKIN_CANDLE", "TOY_BOX", "SEAL_OF_GOLD")),
+}
+# Darv's 9 sets in source order: (relics, the act index it needs or None). One relic is drawn per set that passes.
+DARV_SETS = (
+    (("ASTROLABE",), None), (("BLACK_STAR",), None), (("CALLING_BELL",), None), (("EMPTY_CAGE",), None), (("PANDORAS_BOX",), None),
+    (("RUNIC_PYRAMID",), None), (("SNECKO_EYE",), None), (("ECTOPLASM", "SOZU"), 1), (("PHILOSOPHERS_STONE", "VELVET_CHOKER"), 2),
+)
+ANCIENT_RELICS = frozenset(NEOW_CURSE + NEOW_POSITIVE + tuple(r for pair in NEOW_PAIRS for r in pair)
+                           + tuple(r for pools in ANCIENTS.values() for pool in pools for r in pool)
+                           + ("PRISMATIC_GEM", "SEA_GLASS", "TOUCH_OF_OROBAS", "ARCHAIC_TOOTH", "PAELS_CLAW", "PAELS_TOOTH",
+                              "PAELS_GROWTH", "PAELS_LEGION", "NUTRITIOUS_SOUP", "DUSTY_TOME")
+                           + tuple(r for relics, _ in DARV_SETS for r in relics))
+# ponytail: relics that need a system the sim lacks stay offered but do nothing, so picking one is never better than in the game.
+# Missing: enchantments (Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw,
+# Pael's Growth, Nutritious Soup), multi-option rests (Miniature Tent), other characters' card pools (Kaleidoscope, Sea Glass), free
+# travel (Winged Boots), extra turns (Pael's Eye), pets (Pael's Legion), map changes (Golden Compass), wax relics (Toy Box).
+INERT_RELICS = frozenset({
+    "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "MYSTIC_LIGHTER", "MINIATURE_TENT",
+    "KALEIDOSCOPE", "WINGED_BOOTS", "SEA_GLASS", "ELECTRIC_SHRYMP", "PAELS_CLAW", "PAELS_GROWTH", "PAELS_EYE", "PAELS_LEGION",
+    "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX",
+})
+# The relics with an effect inside a fight (the combat env's random relics draw only from these).
+COMBAT_RELICS = frozenset({
+    "AKABEKO", "ANCHOR", "ART_OF_WAR", "BAG_OF_MARBLES", "BAG_OF_PREPARATION", "BEATING_REMNANT", "BELLOWS", "BELT_BUCKLE",
+    "BLOOD_VIAL", "BREAD", "BRIMSTONE", "BRONZE_SCALES", "BURNING_STICKS", "CANDELABRA", "CAPTAINS_WHEEL", "CENTENNIAL_PUZZLE",
+    "CHANDELIER", "CHARONS_ASHES", "CHEMICAL_X", "CLOAK_CLASP", "DEMON_TONGUE", "FESTIVE_POPPER", "GAME_PIECE", "GHOST_SEED",
+    "GORGET", "GREMLIN_HORN", "HAPPY_FLOWER", "HORN_CLEAT", "ICE_CREAM", "INTIMIDATING_HELMET", "JOSS_PAPER", "KUNAI",
+    "KUSARIGAMA", "LANTERN", "LETTER_OPENER", "LIZARD_TAIL", "MEAT_ON_THE_BONE", "MERCURY_HOURGLASS", "MINIATURE_CANNON",
+    "MUMMIFIED_HAND", "NUNCHAKU", "ODDLY_SMOOTH_STONE", "ORICHALCUM", "ORNAMENTAL_FAN", "PANTOGRAPH", "PAPER_PHROG",
+    "PARRYING_SHIELD", "PENDULUM", "PEN_NIB", "PERMAFROST", "POCKETWATCH", "POTION_BELT", "RAINBOW_RING", "RED_MASK",
+    "RED_SKULL", "REPTILE_TRINKET", "RINGING_TRIANGLE", "RIPPLE_BASIN", "RUINED_HELMET", "SCREAMING_FLAGON",
+    "SELF_FORMING_CLAY", "SHURIKEN", "SLING_OF_COURAGE", "SPARKLING_ROUGE", "STONE_CALENDAR", "STONE_CRACKER", "STRIKE_DUMMY",
+    "STURDY_CLAMP", "THE_ABACUS", "TUNGSTEN_ROD", "TUNING_FORK", "UNCEASING_TOP", "UNSETTLING_LAMP", "VAJRA", "VAMBRACE",
+    "VENERABLE_TEA_SET", "VEXING_PUZZLEBOX", "BOOMING_CONCH", "PAELS_FLESH", "PAELS_TEARS", "PAELS_BLOOD", "VERY_HOT_COCOA",
+    "TOASTY_MITTENS", "SEAL_OF_GOLD", "RADIANT_PEARL", "RUNIC_PYRAMID", "SNECKO_EYE", "ECTOPLASM", "SOZU", "PRISMATIC_GEM",
+    "BIIIG_HUG", "PETRIFIED_TOAD", "GAMBLING_CHIP", "TOOLBOX", "RAZOR_TOOTH", "PHILOSOPHERS_STONE", "VELVET_CHOKER",
 })
 UPGRADE_RELICS = frozenset({"WAR_PAINT", "WHETSTONE", "MINIATURE_CANNON", "STONE_CRACKER", "BELLOWS", "FROZEN_EGG", "MOLTEN_EGG", "TOXIC_EGG", "GIRYA", "SHOVEL", "LAVA_LAMP"})
 # ^ the relics the card-upgrades plan modeled (upgrades, Lift, Dig)
-RELICS = frozenset(r for ids in RELIC_POOL.values() for r in ids) - NOT_MODELED
+RELICS = (frozenset(r for ids in RELIC_POOL.values() for r in ids) | ANCIENT_RELICS) - INERT_RELICS
 RELIC_IDS = sorted(RELICS)
 NOT_IN_SHOPS = frozenset({"AMETHYST_AUBERGINE", "BOWLER_HAT", "LUCKY_FYSH", "OLD_COIN", "THE_COURIER"})  # IsAllowedInShops => false
 

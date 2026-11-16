@@ -38,6 +38,7 @@ PLAYER_MAX_HP = 80
 PLAYER_MAX_ENERGY = 3
 HAND_DRAW_COUNT = 5
 MAX_HAND_SIZE = 10  # CardPile.MaxCardsInHand: draws stop, generated cards go to the discard pile
+ENERGY_RELICS = frozenset({"ECTOPLASM", "SOZU", "PRISMATIC_GEM", "PHILOSOPHERS_STONE", "VELVET_CHOKER"})  # +1 max energy each
 MAX_SHUFFLES = 1000  # per fight; real fights reshuffle a handful of times
 
 
@@ -49,6 +50,7 @@ class CardCopy(str):
     extra = 0
     cost_override = None
     free_combat = False
+    combat_cost = None  # SetThisCombat: Snecko Eye's Confused cost, kept for the rest of the fight
 
 
 def frantic_escape(extra: int) -> str:
@@ -704,6 +706,7 @@ class SimCombat:
     _multi: list = field(default_factory=list)  # hand_multi: [max picks, picks so far]
     choice_log: list[tuple[str, str, tuple[str, ...]]] = field(default_factory=list)  # (source, picked, options), paused prompts only
     _pausable: bool = False  # the play being resolved may stop at a prompt (not an autoplay)
+    _turn_stage: str | None = None  # the relic whose turn-start prompt is open (TOOLBOX / GAMBLING_CHIP; _resume_turn_prompt)
     _paused: tuple | str | None = None  # what the rest of a paused play needs (see _run_plays), or the paused potion
     gold: int = 0  # the run's gold at the fight's start (Debt can only take what there is)
     gold_gained: int = 0  # this fight's gold for the run (Hand of Greed; Debt makes it negative); RunPolicyEnv adds it after the fight
@@ -721,7 +724,10 @@ class SimCombat:
 
     @property
     def max_energy(self) -> int:
-        return PLAYER_MAX_ENERGY + self.pw.get("PyrePower", 0) + ("BREAD" in self.relics and self.round > 1)
+        # ModifyMaxEnergy: Ectoplasm, Sozu, Prismatic Gem, Philosopher's Stone and Velvet Choker +1 each, Pael's Flesh +1 from turn 3
+        R = self.relics
+        return PLAYER_MAX_ENERGY + self.pw.get("PyrePower", 0) + ("BREAD" in R and self.round > 1) + \
+            len(R & ENERGY_RELICS) + ("PAELS_FLESH" in R and self.round >= 3)
 
     def heal(self, amount: int) -> None:
         self.player_hp = min(self.player_max_hp, self.player_hp + amount)
@@ -744,6 +750,7 @@ class SimCombat:
         self.gold_gained, self.combat_plays, self._dealt = 0, 0, 0
         self.replays, self._pinned, self.played_now, self.played_last = {}, [], [], []
         self.pending_choice, self.choice_log, self._paused, self._effect_depth, self._rupture = None, [], None, 0, None
+        self._turn_stage = None
         self.enemies = []
         for entry in encounter_roster(encounter, self.rng):
             model_id, _, first = entry.partition(":")
@@ -764,7 +771,7 @@ class SimCombat:
         self.shuffles = 0
         self.in_combat = True
         self.won = None
-        self.rt = {}
+        self.rt = {"elite": True} if encounter.endswith("_ELITE") else {}  # Booming Conch
         self.attacks_done = self.skills_done = self.powers_done = self.attacks_last = self.cards_last = self.cards_done = 0
         R = self.relics
         # AfterRoomEntered, then BeforeCombatStart (CombatRoom.StartCombat).
@@ -791,6 +798,10 @@ class SimCombat:
             self.heal(25)
         if "BELT_BUCKLE" in R and not any(self.potions):
             self._buckle(True)
+        if "PETRIFIED_TOAD" in R:  # BeforeCombatStartLate: a Shaped Rock if a slot is open (Sozu blocks it)
+            self._procure_potion("SHAPED_ROCK")
+        for e in self.enemies:  # PhilosophersStone.AfterRoomEntered
+            self._stone(e)
         self._red_skull()
         self._start_player_turn()
 
@@ -832,6 +843,8 @@ class SimCombat:
         last absolute one wins: Snecko Oil's or a free-this-turn cost (cost_override) set after Touch of Insanity's
         SetThisCombat(0) (free_combat) takes over until it expires; Touch of Insanity clears an earlier one."""
         ov = getattr(card_id, "cost_override", None)
+        if ov is None:
+            ov = getattr(card_id, "combat_cost", None)  # ponytail: a Snecko Oil / free-this-turn cost always beats it, whichever was set last
         return 0 if ov is None and getattr(card_id, "free_combat", False) else ov
 
     def _free_this_turn(self, card: str) -> str:
@@ -852,6 +865,7 @@ class SimCombat:
         c = CARDS[card_id]
         return (c.cost >= 0 or c.x_cost) and self.cost(card_id) <= self.energy and \
             not (self.ringing and self.cards_played) and \
+            not (self.cards_done >= 6 and "VELVET_CHOKER" in self.relics) and \
             not (self.cards_played >= 3 and "NORMALITY" in self.hand)  # Normality.ShouldPlay: 3 cards a turn while held
 
     def play_card(self, hand_index: int, target_id: int | None = None) -> dict:
@@ -938,7 +952,7 @@ class SimCombat:
         rest = [i for i in range(len(self.hand)) if i != hand_index]
         for i in [hand_index] + self.rng.sample(rest, self.pw["EntropyPower"] - 1):
             self.hand[i] = self._transform(self.hand[i])
-        self._turn_start_rest()
+        self._after_entropy()
         return {"ok": True, "choice": self.pending_choice}
 
     def choose_discard(self, card_id: str) -> dict:
@@ -960,6 +974,8 @@ class SimCombat:
 
     def _resume_play(self, picked: str, options: tuple[str, ...]) -> dict:
         """The rest of the play that stopped at the prompt: AfterCardPlayed, further plays, result pile."""
+        if self._turn_stage:
+            return self._resume_turn_prompt(picked, options)
         self.choice_log.append((self.pending_choice["source"], picked, options))
         self.pending_choice = None
         if isinstance(self._paused, str):  # a potion's prompt: the rest of its OnUse, then AfterPotionUsed
@@ -1149,12 +1165,17 @@ class SimCombat:
 
     def _procure_potion(self, pid: str) -> bool:
         """PotionCmd.TryToProcure: pid into the first open slot (Potion Belt's are in len(self.potions)); False if full."""
-        if None not in self.potions:
+        if None not in self.potions or "SOZU" in self.relics:  # Sozu.ShouldProcurePotion
             return False
         self.potions[self.potions.index(None)] = pid
         if "BELT_BUCKLE" in self.relics and self.in_combat:  # AfterPotionProcured
             self._buckle(False)
         return True
+
+    def _stone(self, e) -> None:
+        """PhilosophersStone: every enemy added to combat (summons too) gets +1 Strength."""
+        if "PHILOSOPHERS_STONE" in self.relics:
+            e.strength += 1
 
     def _buckle(self, on: bool) -> None:
         """BeltBuckle Apply/RemoveDexterity: +-2, guarded by its DexterityApplied flag (rt["buckle"])."""
@@ -1222,6 +1243,12 @@ class SimCombat:
                 self.played_now.append(card_id)  # CardPlayFinished entry; only these two cards read it back
             if not self._after_resolve(card, mine, outer):
                 return
+        if self.rt.pop("tooth", None):  # Razor Tooth. The combat copy only: CardCmd.Upgrade leaves the deck copy alone
+            up = upgrade(card_id)
+            if getattr(card_id, "combat_cost", None) is not None:  # a Confused cost stays with the card
+                up = up if type(up) is not str else CardCopy(up)
+                up.combat_cost = card_id.combat_cost
+            card_id = up
         if card.type != "Power":  # Powers: PileType.None, removed from combat
             # CorruptionPower.ModifyCardPlayResultPileTypeAndPosition: Skills go to the exhaust pile
             if card.exhaust or force_exhaust or (card.type == "Skill" and self.pw.get("CorruptionPower")):
@@ -1332,6 +1359,8 @@ class SimCombat:
                 self.hand[i] = self._free_this_turn(pick)
         if not self.in_combat:
             return
+        if "RAZOR_TOOTH" in R and card.type in ("Attack", "Skill") and card.id in UPGRADABLE:
+            rt["tooth"] = 1  # CardCmd.Upgrade of the played card: _run_plays puts the upgraded copy in its result pile
         if "RAINBOW_RING" in R and rt.get("rainbow") != self.round and \
                 self.attacks_done and self.skills_done and self.powers_done:
             rt["rainbow"] = self.round  # once a turn
@@ -1583,7 +1612,8 @@ class SimCombat:
             fatal = self._fatal(target)
             self._hit(card, target, card.damage)
             if fatal and not target.is_alive:
-                self.gold_gained += 20 + 5 * up
+                if "ECTOPLASM" not in self.relics:  # Ectoplasm.ModifyGoldGained: 0
+                    self.gold_gained += 20 + 5 * up
         elif b == "HIDDEN_GEM":  # Replay 2, +1 on a random draw-pile card, Attacks / Skills / Powers first
             # GetEnchantedReplayCount() < 1 counts BaseReplayCount, so a card with Replay is out.
             playable = [c for c in self.draw_pile if (CARDS[c].cost >= 0 or CARDS[c].x_cost) and id(c) not in self.replays]
@@ -1718,7 +1748,7 @@ class SimCombat:
             if type(picked) is str:  # its own object, so an equal id elsewhere isn't free too
                 picked = pile[i] = CardCopy(picked)
             picked.free_combat = True
-            picked.cost_override = None  # the later absolute modifier wins
+            picked.cost_override = picked.combat_cost = None  # the later absolute modifier wins
         else:
             del pile[i]
         return picked
@@ -1900,6 +1930,8 @@ class SimCombat:
             self._stratagem()
         if "THE_ABACUS" in self.relics:
             self._gain_block(6)
+        if "BIIIG_HUG" in self.relics:  # a Soot at a random draw-pile position (CardPilePosition.Random)
+            self.draw_pile.insert(self.rng.randint(0, len(self.draw_pile)), "SOOT")
 
     def _take_top(self) -> str | None:
         self._shuffle_if_necessary()
@@ -1912,6 +1944,10 @@ class SimCombat:
         if not self.draw_pile or len(self.hand) >= MAX_HAND_SIZE:  # Stratagem can fill the hand during the shuffle
             return None
         card = self.draw_pile.pop()
+        if "SNECKO_EYE" in self.relics and not CARDS[card].x_cost and CARDS[card].cost >= 0:  # ConfusedPower.AfterCardDrawn
+            if type(card) is str:  # its own object, so an equal id elsewhere isn't confused too
+                card = CardCopy(card)
+            card.combat_cost = self.rng.randrange(4)
         self.hand.append(card)
         if self.pw.get("HellraiserPower") and CARDS[card].strike:  # AfterCardDrawnEarly: autoplay it
             self.hand.pop()
@@ -2032,6 +2068,7 @@ class SimCombat:
         for i, mid in enumerate(e.defn.on_death_spawn):
             spawn = _Enemy.spawn(MONSTERS[mid], self.rng)
             spawn.next_override = WRIGGLER_SLOT_OPENERS[i]
+            self._stone(spawn)
             self.enemies.append(spawn)
         # ShrinkPower / ConstrictPower.AfterDeath: removed when their applier dies.
         # ponytail: assumes one source of each per fight (true for all Act 1 rosters).
@@ -2138,6 +2175,7 @@ class SimCombat:
             for _ in range(3):  # the last free slot first, and the eggs' slots come before Ovicopter's
                 egg = _Enemy.spawn(MONSTERS["TOUGH_EGG"], self.rng)
                 egg.pw["HatchPower"] = 2  # ToughEgg.AfterAddedToRoom, on the enemy's turn
+                self._stone(egg)
                 self.enemies.insert(0, egg)
         elif effect == "hatch":  # every power but Minion goes
             pw.clear()
@@ -2363,14 +2401,35 @@ class SimCombat:
                 if pile is not self.hand and any(card is p for p in self.played_last):
                     pile.pop(next(i for i, c in enumerate(pile) if c is card))
                     self._add_to_hand(card)
+        # BeforeHandDraw. ponytail: relic order assumed Radiant Pearl, Toolbox (Toasty Mittens runs in _turn_draw, after the Innate sort).
+        if self.round == 1 and "RADIANT_PEARL" in R:
+            self._add_to_hand("LUMINESCE")
+        if self.round == 1 and "TOOLBOX" in R and \
+                self._turn_prompt("generated", "TOOLBOX", self.rng.sample(COLORLESS_GENERATED, 3)):
+            return
+        self._turn_draw()
+
+    def _turn_draw(self) -> None:
+        """The hand draw and what follows it up to the turn-start prompts (Entropy, Gambling Chip)."""
+        R = self.relics
+        if self.round == 1:  # Innate cards go on top of the draw pile, and the hand draw is at least that many
+            innate = [c for c in self.draw_pile if CARDS[c].innate]
+            self.draw_pile = [c for c in self.draw_pile if not CARDS[c].innate] + innate
+        if "TOASTY_MITTENS" in R:  # BeforeHandDraw: exhaust the top card (turn 1: the top non-Innate one), then +1 Strength
+            self._shuffle_if_necessary()
+            top = [c for c in reversed(self.draw_pile) if not (self.round == 1 and CARDS[c].innate)] or self.draw_pile[::-1]
+            if top:
+                self.draw_pile.pop(next(i for i, c in enumerate(self.draw_pile) if c is top[0]))
+                self._exhaust(top[0])
+            self._gain_strength(1)
         draw = HAND_DRAW_COUNT + (2 if "BAG_OF_PREPARATION" in R and self.round == 1 else 0) + \
             (3 if "POCKETWATCH" in R and self.round > 1 and self.cards_last <= 3 else 0)
         draw += 1 if self.pw.get("ClarityPower") else 0  # ModifyHandDraw
         draw += self.pw.pop("DrawCardsNextTurnPower", 0)  # ModifyHandDraw, removed after the turn starts
-        if self.round == 1:  # Innate cards go on top of the draw pile, and the hand draw is at least that many
-            innate = [c for c in self.draw_pile if CARDS[c].innate]
-            self.draw_pile = [c for c in self.draw_pile if not CARDS[c].innate] + innate
-            draw = min(max(draw, len(innate)), MAX_HAND_SIZE)
+        draw += (2 if "SNECKO_EYE" in R else 0) + (1 if "PAELS_BLOOD" in R else 0) + \
+            (2 if "BOOMING_CONCH" in R and self.round == 1 and self.rt.get("elite") else 0)
+        if self.round == 1:
+            draw = min(max(draw, len([c for c in self.draw_pile if CARDS[c].innate])), MAX_HAND_SIZE)
         self._draw(draw, hand_draw=True)
         # AfterPlayerTurnStart. ponytail: hook order assumed Crimson Mantle, then Inferno.
         if self.in_combat and self.pw.get("CrimsonMantlePower"):
@@ -2384,7 +2443,43 @@ class SimCombat:
         if self.in_combat and self.pw.get("EntropyPower") and not self._ending() and self._entropy():
             self.is_play_phase = True  # the player answers it; play, potions and end turn wait (pending_choice)
             return
+        self._after_entropy()
+
+    def _after_entropy(self) -> None:
+        """Gambling Chip (AfterPlayerTurnStart, assumed after the powers): discard any hand cards, draw as many."""
+        if self.in_combat and "GAMBLING_CHIP" in self.relics and self.round <= 1 and self.hand and \
+                self._turn_prompt("hand_multi", "GAMBLING_CHIP", most=len(self.hand)):
+            return
         self._turn_start_rest()
+
+    def _turn_prompt(self, kind: str, source: str, options: list | None = None, most: int = 1) -> bool:
+        """A relic's prompt at the turn start (CardSelectCmd: FromChooseACardScreen, or FromHand with min 0). Opens it and
+        returns True; False if the fight is ending. _resume_turn_prompt runs the rest of the turn start."""
+        if self._ending():
+            return False
+        self._options, self._multi = list(options if kind == "generated" else self.hand), [most, []]
+        self.pending_choice = {"kind": kind, "source": source}
+        if kind == "generated":
+            self.pending_choice["options"] = [str(c) for c in self._options]
+        else:
+            self.pending_choice["left"] = most
+        self._turn_stage = source
+        self.is_play_phase = True  # the player answers it; play, potions and end turn wait (pending_choice)
+        return True
+
+    def _resume_turn_prompt(self, picked, options: tuple[str, ...]) -> dict:
+        stage, self._turn_stage = self._turn_stage, None
+        self.choice_log.append((stage, picked, options))
+        self.pending_choice = None
+        if stage == "TOOLBOX":  # AddGeneratedCardToCombat(Hand), then the hand draw
+            if picked:
+                self._add_to_hand(picked)
+            self._turn_draw()
+        else:  # CardCmd.DiscardAndDraw
+            self.discard_pile += picked
+            self._draw(len(picked))
+            self._turn_start_rest()
+        return {"ok": True, "choice": self.pending_choice}
 
     def _turn_start_rest(self) -> None:
         """The turn start after Entropy: the rest of AfterPlayerTurnStart, AfterSideTurnStart, AutoPrePlay."""
@@ -2427,6 +2522,16 @@ class SimCombat:
                 self._gain_energy(1)
         if "BREAD" in R and self.round == 1:
             self.energy = max(0, self.energy - 2)
+        # ponytail: Ancient relic order assumed Booming Conch, Very Hot Cocoa, Pael's Tears, Seal of Gold, after Bread.
+        if "BOOMING_CONCH" in R and self.round <= 1 and self.rt.get("elite"):
+            self._gain_energy(1)
+        if "VERY_HOT_COCOA" in R and self.round <= 1:
+            self._gain_energy(4)
+        if self.rt.pop("tears", None):  # Pael's Tears: it ended the last turn with energy left
+            self._gain_energy(2)
+        if "SEAL_OF_GOLD" in R and self.gold + self.gold_gained >= 5:  # PlayerCmd.GainEnergy, then LoseGold
+            self._gain_energy(1)
+            self.gold_gained -= 5
         if "BRIMSTONE" in R:
             self._gain_strength(2)
             for e in self._hittable():
@@ -2479,6 +2584,8 @@ class SimCombat:
             if not self.in_combat:
                 return {"ok": True}
         # ponytail: relic order assumed Orichalcum, Cloak Clasp, Ripple Basin, Screaming Flagon, Stone Calendar.
+        if "PAELS_TEARS" in R:  # BeforeSideTurnEnd
+            self.rt["tears"] = self.energy > 0
         if orichalcum:
             self._gain_block(6)
         if "CLOAK_CLASP" in R:
@@ -2521,7 +2628,8 @@ class SimCombat:
                     self._lose_hp(CARDS[c].end_turn_hp_loss, from_card=True)
                 if not self.in_combat:
                     return {"ok": True}
-        if not ("RINGING_TRIANGLE" in R and self.round == 1) and not self.pw.get("RetainHandPower"):  # ShouldFlush
+        if not ("RINGING_TRIANGLE" in R and self.round == 1) and not self.pw.get("RetainHandPower") and \
+                "RUNIC_PYRAMID" not in R:  # ShouldFlush
             keep = [c for c in self.hand if CARDS[c].retain]  # ShouldRetainThisTurn; otherwise the whole hand is kept
             self.discard_pile += [c for c in self.hand if not CARDS[c].retain]  # hand flush
             self.hand = keep
@@ -2626,7 +2734,9 @@ class SimCombat:
                 # Creatures are ordered by encounter slot; FogmogNormal.Slots = ["illusion", "fogmog"],
                 # so the summoned Eye goes first (and acts before Fogmog from next turn).
                 # ponytail: Fogmog is the only Act 1 summoner; per-encounter slots if more appear.
-                self.enemies.insert(0, _Enemy.spawn(MONSTERS[mv.summon], self.rng))
+                eye = _Enemy.spawn(MONSTERS[mv.summon], self.rng)
+                self._stone(eye)
+                self.enemies.insert(0, eye)
             if mv.revive:
                 e.hp = e.max_hp
             for name in ("vulnerable", "frail", "weak"):

@@ -2,7 +2,7 @@
 import random
 from dataclasses import replace
 
-from .cards import DeckCard
+from .cards import COLORLESS_GENERATED, DeckCard
 from .engine import PLAYER_MAX_HP, MONSTERS, SimCombat, SimClient, pick_move, player_attack_damage, ENCOUNTERS
 
 # Damage: floor(base * 1.5 vuln * 0.7 shrink), exact.
@@ -722,12 +722,13 @@ def _no_relic_trace() -> str:
 # can both reorder piles (an index pick leaves a different order than remove-first-equal); which of them moved it is not isolated.
 assert _no_relic_trace() == "5679464b2188aadb9271b46cc22ca43759b52a7b9017b3e86b02a85bae9647bb"
 # --- relics (sim/relics.py) ---------------------------------------------------------------------
-from .relics import NOT_MODELED, RELIC_POOL, RELICS, relic_rarity  # noqa: E402
+from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rarity  # noqa: E402
 from .potions import MAX_POTION_SLOTS  # noqa: E402
 
 assert [len(v) for v in RELIC_POOL.values()] == [26, 32, 38, 26]
-assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(RELICS) == 108 and len(NOT_MODELED) == 14
-assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 30, 36, 16]
+assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 18
+assert len(RELICS) == 122 + len(ANCIENT_RELICS) - len(INERT_RELICS)
+assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 32, 38, 19]
 assert relic_rarity("VAJRA") == "COMMON" and relic_rarity("BRIMSTONE") == "SHOP" and MAX_POTION_SLOTS == 5
 
 
@@ -2814,7 +2815,8 @@ def test_corruption():
     assert c.cost("DEFEND_IRONCLAD") == 0 and c.cost("BASH") == 2 and c.can_play("DEFEND_IRONCLAD")
     assert c.play_card(0).get("error") is None and c.player_block == 5 and c.exhaust_pile == ["DEFEND_IRONCLAD"]
     assert c.discard_pile == [] and "CORRUPTION" not in c.discard_pile and c.energy == 0
-    c.play_card(1, 1); assert c.energy == 0 or True
+    hp = c.enemies[0].hp; assert c.play_card(1, 1).get("error") is None  # the 2nd Defend: free again and exhausted (CorruptionPower)
+    assert c.energy == 0 and c.player_block == 10 and c.exhaust_pile == ["DEFEND_IRONCLAD"] * 2 and c.enemies[0].hp == hp
     c = solo(["CORRUPTION+"]); assert c.cost("CORRUPTION+") == 2
     c = solo(["DEFEND_IRONCLAD"]); c.energy = 0; assert not c.can_play("DEFEND_IRONCLAD")  # nothing without the power
 
@@ -2875,5 +2877,225 @@ def test_shaped_rock():
 
 
 test_shaped_rock()
-print("plan 2c task 1 checks ok")
+
+
+# --- plan 2c task 2: Neow / Ancient relic data and combat relics ---
+def test_relic_data():
+    from .relics import ANCIENTS, COMBAT_RELICS, DARV_SETS, NEOW_CURSE, NEOW_PAIRS, NEOW_PARTNER, NEOW_POSITIVE
+    pool = {r for v in RELIC_POOL.values() for r in v}
+    assert len(ANCIENT_RELICS) == 69 and not ANCIENT_RELICS & pool and "MASSIVE_SCROLL" not in ANCIENT_RELICS | pool
+    assert not INERT_RELICS & RELICS and RELICS == (pool | ANCIENT_RELICS) - INERT_RELICS and COMBAT_RELICS <= RELICS
+    assert len(NEOW_CURSE) == 8 and len(NEOW_POSITIVE) == 13 and NEOW_PAIRS[0] == ("LAVA_ROCK", "SMALL_CAPSULE")
+    assert NEOW_PARTNER["PRECARIOUS_SHEARS"] == "PRECISE_SCISSORS" and set(NEOW_PARTNER.values()) <= set(NEOW_POSITIVE)
+    assert [len(DARV_SETS), DARV_SETS[7], DARV_SETS[8][1]] == [9, (("ECTOPLASM", "SOZU"), 1), 2]
+    assert ANCIENTS["PAEL"][0] == ("PAELS_FLESH", "PAELS_HORN", "PAELS_TEARS") and set(ANCIENTS) == {"OROBAS", "PAEL", "TEZCATARA"}
+    assert {"DUSTY_TOME", "PRISMATIC_GEM", "TOUCH_OF_OROBAS"} <= ANCIENT_RELICS
+
+
+test_relic_data()
+
+
+def test_energy_relics():
+    for r in ("ECTOPLASM", "SOZU", "PRISMATIC_GEM", "PHILOSOPHERS_STONE", "VELVET_CHOKER"):
+        c = rc(r); assert c.energy == 4 and c.max_energy == 4, r
+    assert energies(rc("VERY_HOT_COCOA"), 2) == [7, 3]
+    assert energies(rc("PAELS_FLESH"), 4) == [3, 3, 4, 4]  # +1 max energy from turn 3
+    assert energies(rc("PAELS_TEARS"), 3) == [3, 5, 5]  # energy left at the end of turns 1 and 2
+    c = rc("PAELS_TEARS"); c.energy = 0; c.end_turn(); assert c.energy == 3  # none left: nothing
+    assert energies(rc("BOOMING_CONCH"), 2) == [3, 3]  # not an elite
+    c = rc("BOOMING_CONCH", enc="BYGONE_EFFIGY_ELITE"); assert c.energy == 4 and len(c.hand) == 7  # +1 energy, +2 draw on turn 1 only
+    c.end_turn(); assert c.energy == 3 and len(c.hand) == 5
+    c = rc("BOOMING_CONCH", "ECTOPLASM", enc="BYGONE_EFFIGY_ELITE"); assert c.energy == 5
+
+
+test_energy_relics()
+
+
+def test_draw_relics():
+    assert len(rc("PAELS_BLOOD").hand) == 6 and len(rc("SNECKO_EYE").hand) == 7
+    c = rc("PAELS_BLOOD"); c.end_turn(); assert len(c.hand) == 6
+
+
+test_draw_relics()
+
+
+def test_snecko_eye():
+    c = rc("SNECKO_EYE", deck=["BASH"] * 10 + ["WOUND"] * 10); assert len(c.hand) == 7
+    for x in c.hand:  # a random 0-3 for every playable card; Unplayable keeps its cost
+        assert (c.cost(x) == -1) if x == "WOUND" else 0 <= c.cost(x) <= 3, x
+    held = [(x, c.cost(x)) for x in c.hand if x == "BASH"]
+    assert len({id(x) for x in c.hand}) == len(c.hand)
+    c.end_turn()  # SetThisCombat: the same copies keep their cost in the discard pile (no end-of-turn cleanup)
+    for x, k in held:
+        assert any(y is x for y in c.discard_pile) and c.cost(x) == k
+    # a copy still in the draw pile is untouched
+    c = rc("SNECKO_EYE", deck=["BASH"] * 20); assert all(getattr(x, "combat_cost", None) is None for x in c.draw_pile)
+    # the costs are the rng's 0-3: all four values show up over many draws
+    seen = {d.cost(x) for d in (rc("SNECKO_EYE", deck=["BASH"] * 20, seed=k) for k in range(10)) for x in d.hand}
+    assert seen == {0, 1, 2, 3}
+
+
+test_snecko_eye()
+
+
+def test_toasty_mittens():
+    c = rc("TOASTY_MITTENS", deck=["STRIKE_IRONCLAD"] * 19 + ["BASH"]); assert len(c.exhaust_pile) == 1 and c.strength == 1
+    assert len(c.hand) == 5 and len(c.draw_pile) == 14
+    c.end_turn(); assert len(c.exhaust_pile) == 2 and c.strength == 2
+    # turn 1 skips an Innate top card (Dramatic Entrance is moved to the top)
+    c = rc("TOASTY_MITTENS", deck=["DEFEND_IRONCLAD"] * 19 + ["DRAMATIC_ENTRANCE"])
+    assert c.exhaust_pile == ["DEFEND_IRONCLAD"] and "DRAMATIC_ENTRANCE" in c.hand
+    c = rc("TOASTY_MITTENS", deck=["DRAMATIC_ENTRANCE"]); assert c.exhaust_pile == ["DRAMATIC_ENTRANCE"]  # nothing else: the Innate one
+    # an empty draw pile reshuffles the discard pile first
+    c = rc("TOASTY_MITTENS"); c.draw_pile, c.discard_pile = [], ["BASH", "BASH"]; n = len(c.exhaust_pile); c.hand = []
+    c.end_turn(); assert len(c.exhaust_pile) == n + 1 and c.strength == 2 and c.shuffles == 1
+
+
+test_toasty_mittens()
+
+
+def test_seal_of_gold():
+    c = SimCombat(rng=random.Random(0)); c.relics, c.gold = {"SEAL_OF_GOLD"}, 12; c.fight("NIBBITS_WEAK")
+    assert c.energy == 4 and c.gold_gained == -5
+    c.end_turn(); assert c.energy == 4 and c.gold_gained == -10
+    c.end_turn(); assert c.energy == 3 and c.gold_gained == -10  # 2 gold left: under 5
+    c = SimCombat(rng=random.Random(0)); c.relics = {"SEAL_OF_GOLD"}; c.fight("NIBBITS_WEAK"); assert c.energy == 3 and c.gold_gained == 0
+    c = SimCombat(rng=random.Random(0)); c.relics, c.gold = {"SEAL_OF_GOLD"}, 5; c.fight("NIBBITS_WEAK")
+    assert c.energy == 4 and c.gold + c.gold_gained == 0
+
+
+test_seal_of_gold()
+
+
+def test_radiant_pearl():
+    c = rc("RADIANT_PEARL"); assert c.hand.count("LUMINESCE") == 1 and len(c.hand) == 6
+    c.end_turn(); assert c.hand.count("LUMINESCE") == 1 and "LUMINESCE" not in c.discard_pile  # Retain; none added on turn 2
+    c.energy = 0; c.play_card(c.hand.index("LUMINESCE")); assert c.energy == 2
+
+
+test_radiant_pearl()
+
+
+def test_runic_pyramid_ethereal():
+    c = rc("RUNIC_PYRAMID"); c.hand, c.draw_pile = ["BASH", "DAZED", "DEFEND_IRONCLAD"], ["DEFEND_IRONCLAD"] * 8
+    c.end_turn()  # the hand stays (no flush) but the Ethereal Dazed still exhausts
+    assert c.hand[:2] == ["BASH", "DEFEND_IRONCLAD"] and c.discard_pile == [] and c.exhaust_pile == ["DAZED"] and len(c.hand) == 7
+    c = rc("RUNIC_PYRAMID"); [c.end_turn() for _ in range(4)]; assert len(c.hand) == 10  # draws stop at 10
+
+
+test_runic_pyramid_ethereal()
+
+
+def test_sozu_blocks_toad():
+    c = rc("PETRIFIED_TOAD"); assert c.potions[0] == "SHAPED_ROCK"
+    c = rc("PETRIFIED_TOAD", "SOZU"); assert c.potions == [None] * 3 and c.energy == 4
+    c = SimCombat(rng=random.Random(0)); c.relics = {"PETRIFIED_TOAD"}; c.potions = ["FIRE_POTION"] * 3; c.fight("NIBBITS_WEAK")
+    assert c.potions == ["FIRE_POTION"] * 3  # no open slot
+    assert not rc("SOZU")._procure_potion("FIRE_POTION")
+    c = rc("PETRIFIED_TOAD"); assert c.use_potion(0, 1)["ok"]
+
+
+test_sozu_blocks_toad()
+
+
+def test_biiig_hug():
+    c = rc("BIIIG_HUG", deck=["BASH"] * 10); c.draw_pile, c.discard_pile, c.hand = [], ["BASH"] * 6, []
+    c.end_turn(); assert c.shuffles == 1 and sum(x == "SOOT" for x in c.hand + c.draw_pile) == 1
+    pos = set()
+    for k in range(40):
+        c = rc("BIIIG_HUG", seed=k); c.draw_pile, c.discard_pile = ["BASH"] * 5, ["BASH"] * 5; c._shuffle(); pos.add(c.draw_pile.index("SOOT"))
+    assert len(pos) > 3 and max(pos) <= 10
+    assert "SOOT" not in rc("BIIIG_HUG").draw_pile  # no shuffle at combat start
+
+
+test_biiig_hug()
+
+
+def test_philosophers_stone_velvet_choker():
+    c = rc("PHILOSOPHERS_STONE", enc="MAWLER_NORMAL"); assert all(e.strength == 1 for e in c.enemies)
+    assert all(e.strength == 0 for e in rc(enc="MAWLER_NORMAL").enemies)
+    c = rc("VELVET_CHOKER", deck=["DEFEND_IRONCLAD"] * 20); c.energy, c.hand = 9, ["DEFEND_IRONCLAD"] * 8
+    for _ in range(6):
+        assert c.play_card(0).get("error") is None
+    assert c.energy == 3 and not c.can_play(c.hand[0]) and c.play_card(0)["error"] == "card_not_playable"
+    c.end_turn(); assert c.can_play(c.hand[0]) and c.play_card(0).get("error") is None  # the count resets each turn
+
+
+test_philosophers_stone_velvet_choker()
+
+
+def test_ectoplasm_gold():
+    c = solo(["HAND_OF_GREED"]); c.relics = {"ECTOPLASM"}; c.enemies[0].hp = 1; c.play_card(0, 1); assert c.gold_gained == 0
+    c = solo(["HAND_OF_GREED"]); c.enemies[0].hp = 1; c.play_card(0, 1); assert c.gold_gained == 20
+
+
+test_ectoplasm_gold()
+
+
+def test_razor_tooth():
+    c = rc("RAZOR_TOOTH"); c.hand, c.draw_pile = ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "WOUND"], ["DEFEND_IRONCLAD"] * 8
+    c.play_card(0, 1); c.play_card(0)
+    assert c.discard_pile == ["STRIKE_IRONCLAD+", "DEFEND_IRONCLAD+"]
+    c = rc("RAZOR_TOOTH"); c.hand = [DeckCard("STRIKE_IRONCLAD")]; c.play_card(0, 1)
+    assert c.discard_pile == ["STRIKE_IRONCLAD+"] and c.discard_pile[0].deck == "STRIKE_IRONCLAD"  # the deck link is untouched
+    c = rc("RAZOR_TOOTH"); c.hand = ["STRIKE_IRONCLAD+", "INFLAME", "TRUE_GRIT"]; c.play_card(0, 1); c.play_card(0)
+    assert c.discard_pile == ["STRIKE_IRONCLAD+"] and "INFLAME" not in c.discard_pile  # already upgraded; Powers aren't upgraded
+    c = rc("RAZOR_TOOTH"); c.hand = ["BASH"]; hp = c.enemies[0].hp; c.play_card(0, 1); assert hp - c.enemies[0].hp == 8 and c.discard_pile == ["BASH+"]
+    c = rc(); c.hand = ["STRIKE_IRONCLAD"]; c.play_card(0, 1); assert c.discard_pile == ["STRIKE_IRONCLAD"]
+
+
+test_razor_tooth()
+
+
+def test_gambling_chip():
+    c = rc("GAMBLING_CHIP", deck=["BASH"] * 5 + ["DEFEND_IRONCLAD"] * 15)
+    ch = c.pending_choice
+    assert ch["kind"] == "hand_multi" and ch["source"] == "GAMBLING_CHIP" and ch["left"] == 5 and c.is_play_phase
+    assert c.play_card(0)["error"] == "choice_pending" and c.end_turn()["error"] == "choice_pending"
+    hand = list(c.hand); r = c.choose_card(0); r = c.choose_card(0)
+    assert c.pending_choice and c.pending_choice["left"] == 3
+    r = c.choose_done()
+    assert not c.pending_choice and len(c.hand) == 5 and len(c.discard_pile) == 2 and len(c.draw_pile) == 13 and c.energy == 3
+    assert c.choice_log[-1][0] == "GAMBLING_CHIP" and len(c.choice_log[-1][1]) == 2
+    c.end_turn(); assert not c.pending_choice  # turn 2: no prompt
+    c = rc("GAMBLING_CHIP"); c.choose_done(); assert len(c.hand) == 5 and c.discard_pile == []  # 0 picks is allowed
+    c = rc("GAMBLING_CHIP")
+    for _ in range(5):
+        r = c.choose_card(0)
+    assert not c.pending_choice and len(c.hand) == 5 and len(c.discard_pile) == 5  # it ends at an empty hand
+    c = rc("GAMBLING_CHIP", deck=["DEFEND_IRONCLAD"]); assert len(c.hand) == 1 and c.pending_choice
+    c.choose_card(0); assert c.hand == ["DEFEND_IRONCLAD"] and c.draw_pile == [] and c.shuffles == 1  # discarded, reshuffled, redrawn
+
+
+test_gambling_chip()
+
+
+def test_toolbox():
+    c = rc("TOOLBOX", deck=["BASH"] * 20)
+    ch = c.pending_choice
+    assert ch["kind"] == "generated" and ch["source"] == "TOOLBOX" and len(ch["options"]) == 3 and len(set(ch["options"])) == 3
+    assert all(o in COLORLESS_GENERATED for o in ch["options"]) and c.hand == [] and c.is_play_phase  # before the hand draw
+    assert c.play_card(0)["error"] == "choice_pending"
+    pick = ch["options"][1]; r = c.choose_generated(1)
+    assert not c.pending_choice and c.hand.count(pick) >= 1 and len(c.hand) == 6 and c.energy == 3
+    assert c.choice_log[-1] == ("TOOLBOX", pick, tuple(ch["options"]))
+    c.end_turn(); assert not c.pending_choice
+    c = rc("TOOLBOX"); c.choose_skip(); assert len(c.hand) == 5  # skipping is allowed
+    c = rc("TOOLBOX", "GAMBLING_CHIP"); c.choose_generated(0)  # Toolbox first, then the draw, then the Chip prompt
+    assert c.pending_choice["source"] == "GAMBLING_CHIP" and len(c.hand) == 6
+    c.choose_done(); assert not c.pending_choice and c.is_play_phase
+    c = rc("TOOLBOX", "RADIANT_PEARL"); c.choose_generated(0); assert "LUMINESCE" in c.hand and len(c.hand) == 7
+
+
+test_toolbox()
+
+
+def test_turn_prompt_with_entropy():
+    c = rc("GAMBLING_CHIP"); c.choose_done(); c.pw["EntropyPower"] = 1; c.end_turn()
+    assert c.pending_choice["source"] == "ENTROPY"  # Entropy first, then the Chip's prompt only on turn 1
+    c.choose_card(0); assert not c.pending_choice and c.is_play_phase
+
+
+test_turn_prompt_with_entropy()
+print("plan 2c task 2 checks ok")
 print("sim self-check ok")

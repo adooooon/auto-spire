@@ -13,7 +13,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from env import CARD_IDS, NEW_CARDS, OLD_POTION_IDS, STS2CombatEnv
+from env import CARD_IDS, NEW_CARDS, OLD_POTION_IDS, OLD_RELIC_IDS, STS2CombatEnv
 from grow import insert_map
 from picker import play_fight
 from sim.act import ALL_BOSSES, SHOP_POTIONS, SHOP_RELICS, SHOP_COLORLESS, SHOP_SLOTS, Run
@@ -415,7 +415,7 @@ def run_maps() -> tuple[list[int], list[int]]:
         + [pots] * (MAX_POTION_SLOTS - POTION_SLOTS)
     tail = 1 + len(MODELED_EVENTS) + EVENT_OPTIONS * 3  # after the shop's relics
     obs = [len(HEAD_DECISIONS) + 5, "cards", len(ALL_BOSSES)] + ["cards", 2] * len(SHOP_SLOTS)
-    obs += lead + [len(RELIC_IDS)] + [len(RELIC_IDS), 2] * SHOP_RELICS + [tail, "cards", 1 + 5, "cards", len(SHOP_SLOTS)]  # 1: the act; 5: rest flags
+    obs += lead + [(OLD_RELIC_IDS, RELIC_IDS)] + [(OLD_RELIC_IDS, RELIC_IDS), 2] * SHOP_RELICS + [tail, "cards", 1 + 5, "cards", len(SHOP_SLOTS)]  # 1: the act; 5: rest flags
     obs += ["cards", 3] * len(SHOP_COLORLESS)  # the shop's colorless slots: price, affordable, upgraded
     act = [REMOVE, "cards", REST - REMOVE - len(CARD_IDS) + len(REST_OPTIONS), "cards", len(SHOP_COLORLESS)]
     return insert_map(obs, old_ids, CARD_IDS), insert_map(act, old_ids, CARD_IDS)
