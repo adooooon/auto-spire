@@ -861,12 +861,15 @@ class SimCombat:
         if getattr(card_id, "cost_override", None) is not None:
             card_id.cost_override = None
 
+    def _play_blocked(self) -> bool:
+        """Hook.ShouldPlay (hand plays and autoplays alike): Velvet Choker after 6 cards this turn, Normality in hand after 3."""
+        return (self.cards_done >= 6 and "VELVET_CHOKER" in self.relics) or (self.cards_played >= 3 and "NORMALITY" in self.hand)
+
     def can_play(self, card_id: str) -> bool:
         c = CARDS[card_id]
         return (c.cost >= 0 or c.x_cost) and self.cost(card_id) <= self.energy and \
             not (self.ringing and self.cards_played) and \
-            not (self.cards_done >= 6 and "VELVET_CHOKER" in self.relics) and \
-            not (self.cards_played >= 3 and "NORMALITY" in self.hand)  # Normality.ShouldPlay: 3 cards a turn while held
+            not self._play_blocked()  # Normality.ShouldPlay: 3 cards a turn while held
 
     def play_card(self, hand_index: int, target_id: int | None = None) -> dict:
         if self.pending_choice:
@@ -1374,7 +1377,7 @@ class SimCombat:
         c = CARDS[card_id]
         hittable = self._hittable()
         if (c.cost < 0 and not c.x_cost) or (self.ringing and self.cards_played) or \
-                (c.target_type == "AnyEnemy" and not hittable):
+                self._play_blocked() or (c.target_type == "AnyEnemy" and not hittable):
             # MoveToResultPileWithoutPlaying. ponytail: an Unplayable card a forced exhaust (Havoc)
             # autoplays is assumed to land in the exhaust pile like the forced-exhaust play would.
             if c.exhaust or force_exhaust:

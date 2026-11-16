@@ -53,14 +53,16 @@ ANCIENT_RELICS = frozenset(NEOW_CURSE + NEOW_POSITIVE + tuple(r for pair in NEOW
                            + ("PRISMATIC_GEM", "SEA_GLASS", "TOUCH_OF_OROBAS", "ARCHAIC_TOOTH", "PAELS_CLAW", "PAELS_TOOTH",
                               "PAELS_GROWTH", "PAELS_LEGION", "NUTRITIOUS_SOUP", "DUSTY_TOME")
                            + tuple(r for relics, _ in DARV_SETS for r in relics))
-# ponytail: relics that need a system the sim lacks stay offered but do nothing, so picking one is never better than in the game.
+# ponytail: relics that need a system the sim lacks. They are left out of RELICS (so never bought or modeled) but the game's
+# offers (Neow, Ancients, shops, rewards) still list them, so picking one is never better than in the game.
+# Dolly's Mirror, Dingy Rug and Lasting Candy are run-level relics that Task 3 models (and then removes from here).
 # Missing: enchantments (Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw,
 # Pael's Growth, Nutritious Soup), multi-option rests (Miniature Tent), other characters' card pools (Kaleidoscope, Sea Glass), free
 # travel (Winged Boots), extra turns (Pael's Eye), pets (Pael's Legion), map changes (Golden Compass), wax relics (Toy Box).
 INERT_RELICS = frozenset({
     "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "MYSTIC_LIGHTER", "MINIATURE_TENT",
     "KALEIDOSCOPE", "WINGED_BOOTS", "SEA_GLASS", "ELECTRIC_SHRYMP", "PAELS_CLAW", "PAELS_GROWTH", "PAELS_EYE", "PAELS_LEGION",
-    "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX",
+    "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX", "DOLLYS_MIRROR", "DINGY_RUG", "LASTING_CANDY",
 })
 # The relics with an effect inside a fight (the combat env's random relics draw only from these).
 COMBAT_RELICS = frozenset({

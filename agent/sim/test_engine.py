@@ -726,9 +726,9 @@ from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rari
 from .potions import MAX_POTION_SLOTS  # noqa: E402
 
 assert [len(v) for v in RELIC_POOL.values()] == [26, 32, 38, 26]
-assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 18
+assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 21
 assert len(RELICS) == 122 + len(ANCIENT_RELICS) - len(INERT_RELICS)
-assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 32, 38, 19]
+assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 31, 38, 17]
 assert relic_rarity("VAJRA") == "COMMON" and relic_rarity("BRIMSTONE") == "SHOP" and MAX_POTION_SLOTS == 5
 
 
@@ -3022,6 +3022,22 @@ def test_philosophers_stone_velvet_choker():
 
 
 test_philosophers_stone_velvet_choker()
+
+
+def test_autoplay_gates():
+    # Hook.ShouldPlay covers CardCmd.AutoPlay: Velvet Choker (6 cards) and Normality (3 cards, in hand) send the card to its pile unplayed
+    def chaos(relics=(), hand=("DEFEND_IRONCLAD",), **st):
+        c = potion("DISTILLED_CHAOS", hand); c.relics = set(relics); c.draw_pile = ["STRIKE_IRONCLAD"] * 3
+        for k, v in st.items():
+            setattr(c, k, v)
+        hp = c.enemies[0].hp; assert c.use_potion(0, 1)["ok"]; return hp - c.enemies[0].hp
+    assert chaos() == 18 and chaos(["VELVET_CHOKER"], cards_done=5) > 0
+    assert chaos(["VELVET_CHOKER"], cards_done=6) == 0
+    assert chaos(hand=("NORMALITY",), cards_played=2) > 0 and chaos(hand=("NORMALITY",), cards_played=3) == 0
+    assert chaos(cards_played=3) == 18  # Normality not in hand
+
+
+test_autoplay_gates()
 
 
 def test_ectoplasm_gold():
