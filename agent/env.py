@@ -133,11 +133,14 @@ def _asks(card: dict) -> bool:
     return b in CHOICE_CARDS + COLORLESS_PROMPT_CARDS or (b == "ARMAMENTS" and not up) or (b == "TRUE_GRIT" and up)
 
 
-NEW_CARDS = {"BECKON", "BURN", "DEBRIS", "WITHER", "VOID"}  # card ids a part 3 model (boss_b_final; 698b7ae) lacks: Entropy's statuses
+# card ids a part 3 model (boss_b_final; 698b7ae) lacks: Entropy's statuses, then (plan 2c) the curses, Ancient cards and tokens
+NEW_CARDS = {"BECKON", "BURN", "DEBRIS", "WITHER", "VOID", "CLUMSY", "DEBT", "DECAY", "DOUBT", "GUILTY", "INJURY", "NORMALITY",
+             "REGRET", "SHAME", "WRITHE", "GREED", "CURSE_OF_THE_BELL", "NEOWS_FURY", "BREAK", "RELAX", "BRIGHTEST_FLAME",
+             "CORRUPTION", "LUMINESCE", "SOOT"}
 
 
 # PLAYER_POWERS entries a part 3 model lacks: the potion powers (plan 2b)
-NEW_POWERS = {"ClarityPower", "DuplicationPower", "RadiancePower", "RegenPower", "GigantificationPower", "BufferPower", "RitualPower"}
+NEW_POWERS = {"ClarityPower", "DuplicationPower", "RadiancePower", "RegenPower", "GigantificationPower", "BufferPower", "RitualPower", "CorruptionPower"}  # CorruptionPower: plan 2c
 
 
 OLD_POTION_IDS = ("BLOCK_POTION", "BLOOD_POTION", "DEXTERITY_POTION", "ENERGY_POTION", "EXPLOSIVE_AMPOULE", "FIRE_POTION",
@@ -519,6 +522,7 @@ class STS2CombatEnv(gym.Env):
                 for c in (self._combat.get("player") or {}).get("discardPile") or []:
                     if base_id(c["id"]) in CARD_IDS:  # the live game can hold cards the sim doesn't have
                         mask[CHOOSE_DISCARD + CARD_IDS.index(base_id(c["id"]))] = True
+                mask[CHOOSE_DONE] = choice["kind"] == "discard_multi"  # Neow's Fury: up to 2, 0 allowed
             return mask
         for i, c in enumerate(hand[:MAX_HAND]):
             # The prompt cards need a client that answers prompts: the sim and the mod report simRelics, older clients

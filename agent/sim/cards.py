@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 class CardDef:
     id: str
     title: str
-    type: str  # "Attack" | "Skill" | "Power" | "Status"
+    type: str  # "Attack" | "Skill" | "Power" | "Status" | "Curse"
     cost: int  # -1 = Unplayable
     target_type: str  # "AnyEnemy" | "AllEnemies" | "RandomEnemy" | "Self" | "None"
     damage: int = 0
@@ -42,7 +42,7 @@ class CardDef:
     copy_to_discard: bool = False  # Anger: add a copy of itself to the discard pile
     end_turn_hp_loss: int = 0  # Beckon: Unblockable HP loss if in hand at end of turn
     end_turn_damage: int = 0  # Infection: blockable damage to the player if in hand at end of turn
-    rarity: str = "Basic"  # "Basic" | "Common" | "Uncommon" | "Rare" | "Status" | "Token"
+    rarity: str = "Basic"  # "Basic" | "Common" | "Uncommon" | "Rare" | "Status" | "Token" | "Curse" | "Ancient"
     weak: int = 0  # Weak applied to the target (Uppercut applies it before its Vulnerable)
     heal: int = 0
     x_cost: bool = False  # spends all energy; X = energy spent (autoplays: current energy)
@@ -75,6 +75,29 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     # Vantom's Dismember: Unplayable, does nothing else.
     CardDef("WOUND", "Wound", "Status", -1, "None", rarity="Status"),
     CardDef("TOXIC", "Toxic", "Status", 1, "None", rarity="Status", exhaust=True, end_turn_damage=5, generated=False),
+    # Curses (CurseCardPool): Unplayable, MaxUpgradeLevel 0. Their in-hand effects are in engine.end_turn / can_play.
+    CardDef("CLUMSY", "Clumsy", "Curse", -1, "None", rarity="Curse", ethereal=True, generated=False),
+    CardDef("DEBT", "Debt", "Curse", -1, "None", rarity="Curse", generated=False),  # engine: lose Min(10, gold) at turn end
+    CardDef("DECAY", "Decay", "Curse", -1, "None", rarity="Curse", end_turn_damage=2, generated=False),  # Unpowered, blockable
+    CardDef("DOUBT", "Doubt", "Curse", -1, "None", rarity="Curse", generated=False),  # engine: 1 Weak at turn end
+    CardDef("GUILTY", "Guilty", "Curse", -1, "None", rarity="Curse", generated=False),  # run: gone after 5 combats
+    CardDef("INJURY", "Injury", "Curse", -1, "None", rarity="Curse", generated=False),
+    CardDef("NORMALITY", "Normality", "Curse", -1, "None", rarity="Curse", generated=False),  # engine.can_play: 3 cards a turn
+    CardDef("REGRET", "Regret", "Curse", -1, "None", rarity="Curse", generated=False),  # engine: HP loss = hand size
+    CardDef("SHAME", "Shame", "Curse", -1, "None", rarity="Curse", generated=False),  # engine: 1 Frail at turn end
+    CardDef("WRITHE", "Writhe", "Curse", -1, "None", rarity="Curse", innate=True, generated=False),
+    # Eternal (never removed or transformed): Neow's Cursed Pearl / Calling Bell.
+    CardDef("GREED", "Greed", "Curse", -1, "None", rarity="Curse", generated=False),
+    CardDef("CURSE_OF_THE_BELL", "Curse of the Bell", "Curse", -1, "None", rarity="Curse", generated=False),
+    # Ancient cards (the Ancients' relics add them) and tokens.
+    CardDef("NEOWS_FURY", "Neow's Fury", "Attack", 1, "AnyEnemy", rarity="Ancient", damage=10, exhaust=True, special=True,
+            generated=False),  # then up to 2 discard cards to hand
+    CardDef("BREAK", "Break", "Attack", 1, "AnyEnemy", rarity="Ancient", damage=20, vulnerable=5),
+    CardDef("RELAX", "Relax", "Skill", 3, "Self", rarity="Ancient", block=15, exhaust=True, special=True),
+    CardDef("BRIGHTEST_FLAME", "Brightest Flame", "Skill", 0, "Self", rarity="Ancient", draw=2, energy=2, special=True),
+    CardDef("CORRUPTION", "Corruption", "Power", 3, "Self", rarity="Ancient", powers=(("CorruptionPower", 1),)),
+    CardDef("LUMINESCE", "Luminesce", "Skill", 0, "Self", rarity="Token", energy=2, exhaust=True, retain=True),
+    CardDef("SOOT", "Soot", "Status", -1, "None", rarity="Status", generated=False),
     # Each copy costs 1 more each time it's played (engine: CardCopy).
     CardDef("FRANTIC_ESCAPE", "Frantic Escape", "Status", 1, "Self", rarity="Status", special=True, generated=False),
     # Ironclad Commons.
@@ -326,6 +349,8 @@ UPGRADES: dict[str, dict] = {
     "STRATAGEM": dict(cost=0),
     "THE_BOMB": {},  # engine: 50 damage instead of 40
     "THE_GAMBIT": dict(block=75), "THINKING_AHEAD": dict(exhaust=False), "THRUMMING_HATCHET": dict(damage=14),
+    "NEOWS_FURY": dict(damage=14), "BREAK": dict(damage=30, vulnerable=7), "RELAX": dict(block=17),
+    "BRIGHTEST_FLAME": dict(energy=3, draw=3), "CORRUPTION": dict(cost=2), "LUMINESCE": dict(energy=3),
     "ULTIMATE_DEFEND": dict(block=15), "ULTIMATE_STRIKE": dict(damage=20), "VOLLEY": dict(damage=14),
 }
 UPGRADABLE = frozenset(UPGRADES)
@@ -358,6 +383,10 @@ def upgrade(cid: str) -> str:
         return cid
     return DeckCard(cid + "+", cid.deck) if isinstance(cid, DeckCard) else cid + "+"
 
+
+# CurseCardPool minus the ones with CanBeGeneratedByModifiers false (Greed, Curse of the Bell) and the unmodeled curses.
+CURSE_POOL = ("CLUMSY", "DEBT", "DECAY", "DOUBT", "GUILTY", "INJURY", "NORMALITY", "REGRET", "SHAME", "WRITHE")
+ETERNAL = frozenset({"GREED", "CURSE_OF_THE_BELL"})  # CardKeyword.Eternal: not removable, transformable or offered by a deck prompt
 
 # ponytail: COMMONS leaves Armaments out; act.REWARD_POOLS appends it last so seeded offers keep their order.
 COMMONS, UNCOMMONS, RARES = (tuple(sorted(cid for cid in CARDS if CARDS[cid].rarity == r and cid != "ARMAMENTS" and not is_upgraded(cid)

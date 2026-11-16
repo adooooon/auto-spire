@@ -5,7 +5,7 @@ SimCombat.use_potion; drop and shop rules in sim/act.py.
 """
 POTION_SLOTS = 3  # Player.initialMaxPotionSlotCount
 
-# Every potion -> target kind (PotionModel.TargetType: Self/AnyPlayer -> "self", AnyEnemy -> "enemy",
+# Shaped Rock is a Token (PotionRarity.Token, never in a pool or roll; relics give it). Every potion -> target kind (PotionModel.TargetType: Self/AnyPlayer -> "self", AnyEnemy -> "enemy",
 # AllEnemies -> "all"). Fairy in a Bottle is Automatic (never used by hand): "auto".
 POTIONS = {
     "ASHWATER": "self", "ATTACK_POTION": "self", "BEETLE_JUICE": "enemy", "BLESSING_OF_THE_FORGE": "self",
@@ -17,7 +17,7 @@ POTIONS = {
     "GIGANTIFICATION_POTION": "self", "HEART_OF_IRON": "self", "LIQUID_BRONZE": "self", "LIQUID_MEMORIES": "self",
     "LUCKY_TONIC": "self", "MAZALETHS_GIFT": "self", "OROBIC_ACID": "self", "POTION_OF_BINDING": "all",
     "POWDERED_DEMISE": "enemy", "POWER_POTION": "self", "RADIANT_TINCTURE": "self", "REGEN_POTION": "self",
-    "SHACKLING_POTION": "all", "SHIP_IN_A_BOTTLE": "self", "SKILL_POTION": "self", "SNECKO_OIL": "self",
+    "SHACKLING_POTION": "all", "SHAPED_ROCK": "enemy", "SHIP_IN_A_BOTTLE": "self", "SKILL_POTION": "self", "SNECKO_OIL": "self",
     "SOLDIERS_STEW": "self", "SPEED_POTION": "self", "STABLE_SERUM": "self", "STRENGTH_POTION": "self",
     "SWIFT_POTION": "self", "TOUCH_OF_INSANITY": "self", "VULNERABLE_POTION": "enemy", "WEAK_POTION": "enemy",
 }

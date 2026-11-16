@@ -103,7 +103,7 @@ def offer(rng: random.Random, odds: RarityOdds, elite: bool = False, boss: bool 
 
 
 def potion_rarity(pid: str) -> str:
-    return next(r for r, ids in POTION_POOL.items() if pid in ids)
+    return next((r for r, ids in POTION_POOL.items() if pid in ids), "TOKEN")  # Shaped Rock
 
 
 def roll_potions(rng: random.Random, n: int = 1) -> list[str]:

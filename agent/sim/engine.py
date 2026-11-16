@@ -705,7 +705,8 @@ class SimCombat:
     choice_log: list[tuple[str, str, tuple[str, ...]]] = field(default_factory=list)  # (source, picked, options), paused prompts only
     _pausable: bool = False  # the play being resolved may stop at a prompt (not an autoplay)
     _paused: tuple | str | None = None  # what the rest of a paused play needs (see _run_plays), or the paused potion
-    gold_gained: int = 0  # this fight's gold for the run (Hand of Greed); RunPolicyEnv adds it after the fight
+    gold: int = 0  # the run's gold at the fight's start (Debt can only take what there is)
+    gold_gained: int = 0  # this fight's gold for the run (Hand of Greed; Debt makes it negative); RunPolicyEnv adds it after the fight
     # Hidden Gem's Replay (BaseReplayCount): extra plays, keyed by id() of the pile copy. _pinned keeps those
     # copies alive so an id is never reused. ponytail: a copy upgraded later (a new object) loses its Replay,
     # and generated copies of one id are the same object, so they share it.
@@ -801,6 +802,8 @@ class SimCombat:
         if c.x_cost:
             return 0
         ov = self._local_cost(card_id)  # a local modifier: before the global ones below
+        if c.type == "Skill" and self.pw.get("CorruptionPower"):  # TryModifyEnergyCostInCombatLate
+            return 0
         if card_id == "FRANTIC_ESCAPE":
             return c.cost + getattr(card_id, "extra", 0) if ov is None else ov
         if c.type != "Attack":
@@ -816,6 +819,8 @@ class SimCombat:
         """CardModel.CostsEnergyOrStars(false) || (true): it costs energy with its own (local) modifiers, or with all."""
         c = CARDS[card_id]
         if c.x_cost or c.cost < 0:
+            return False
+        if c.type == "Skill" and self.pw.get("CorruptionPower"):
             return False
         ov = self._local_cost(card_id)
         own = c.cost if ov is None else ov
@@ -846,7 +851,8 @@ class SimCombat:
     def can_play(self, card_id: str) -> bool:
         c = CARDS[card_id]
         return (c.cost >= 0 or c.x_cost) and self.cost(card_id) <= self.energy and \
-            not (self.ringing and self.cards_played)
+            not (self.ringing and self.cards_played) and \
+            not (self.cards_played >= 3 and "NORMALITY" in self.hand)  # Normality.ShouldPlay: 3 cards a turn while held
 
     def play_card(self, hand_index: int, target_id: int | None = None) -> dict:
         if self.pending_choice:
@@ -919,8 +925,8 @@ class SimCombat:
         return self._resume_play(self._take("draw", i), options)
 
     def choose_done(self) -> dict:
-        """End a pending "hand_multi" selection with the picks so far (0 is allowed)."""
-        if (self.pending_choice or {}).get("kind") != "hand_multi":
+        """End a pending "hand_multi" / "discard_multi" selection with the picks so far (0 is allowed)."""
+        if (self.pending_choice or {}).get("kind") not in ("hand_multi", "discard_multi"):
             return {"error": "invalid_choice"}
         return self._resume_play(tuple(self._multi[1]), tuple(self._options))
 
@@ -940,10 +946,16 @@ class SimCombat:
         is taken first, else the upgraded one (ponytail: the policy can't pick the upgraded copy over a plain one)."""
         if card_id not in self.discard_pile:
             card_id += "+"
-        if not self.pending_choice or self.pending_choice["kind"] != "discard" or card_id not in self.discard_pile:
+        kind = (self.pending_choice or {}).get("kind")
+        if kind not in ("discard", "discard_multi") or card_id not in self.discard_pile:
             return {"error": "invalid_choice"}
         options = tuple(self.discard_pile)
         picked = self.discard_pile.pop(self.discard_pile.index(card_id))  # keeps the DeckCard, so Hopper can steal it
+        if kind == "discard_multi":  # Neow's Fury: up to `left` picks, ends at its max or an empty pile
+            self._multi[1].append(picked)
+            self.pending_choice["left"] -= 1
+            return self.choose_done() if len(self._multi[1]) >= self._multi[0] or not self.discard_pile else \
+                {"ok": True, "choice": self.pending_choice}
         return self._resume_play(picked, options)
 
     def _resume_play(self, picked: str, options: tuple[str, ...]) -> dict:
@@ -1004,6 +1016,8 @@ class SimCombat:
             self._draw(3)
         elif pid == "FIRE_POTION":
             self._damage_enemy(target, 20)
+        elif pid == "SHAPED_ROCK":  # Unpowered, like Fire Potion
+            self._damage_enemy(target, 15)
         elif pid == "EXPLOSIVE_AMPOULE":
             for e in self._hittable():  # HittableEnemies, read once before the hits
                 self._damage_enemy(e, 10)
@@ -1209,7 +1223,8 @@ class SimCombat:
             if not self._after_resolve(card, mine, outer):
                 return
         if card.type != "Power":  # Powers: PileType.None, removed from combat
-            if card.exhaust or force_exhaust:
+            # CorruptionPower.ModifyCardPlayResultPileTypeAndPosition: Skills go to the exhaust pile
+            if card.exhaust or force_exhaust or (card.type == "Skill" and self.pw.get("CorruptionPower")):
                 self._exhaust(card_id)
             elif to_top:
                 self.draw_pile.append(card_id)
@@ -1408,7 +1423,21 @@ class SimCombat:
                     e.pw["SandpitPower"] += 1
             return
         card, b, up = CARDS[cid], base_id(cid), int(is_upgraded(cid))
-        if b == "ASHEN_STRIKE":
+        if b == "NEOWS_FURY":  # Cards 2, +1: up to that many discard cards to hand, as many as fit
+            self._hit(card, target, card.damage)
+            room = min(2 + up, MAX_HAND_SIZE - len(self.hand))
+            if room > 0 and self.in_combat:
+                self._ask("discard_multi", cid, most=room)
+        elif b == "RELAX":  # Cards 2, Energy 2; +1 each
+            self._gain_block(card.block, card=True)
+            self._apply_power("DrawCardsNextTurnPower", 2 + up)
+            self._apply_power("EnergyNextTurnPower", 2 + up)
+        elif b == "BRIGHTEST_FLAME":
+            self._gain_energy(card.energy)
+            self._draw(card.draw)
+            self.player_max_hp -= 1  # CreatureCmd.LoseMaxHp 1: HP drops to the new max
+            self.player_hp = min(self.player_hp, self.player_max_hp)
+        elif b == "ASHEN_STRIKE":
             self._hit(card, target, self._ashen_damage(cid))
         elif b == "BULLY":  # ExtraDamage 2, +1
             self._hit(card, target, 4 + (2 + up) * (target.vulnerable if target else 0))
@@ -1641,26 +1670,27 @@ class SimCombat:
         `options` (draw-pile cards, the filter already applied). Asked even for 1 option, since skip / done is an
         answer too: "generated" (FromChooseACardScreen, canSkip: 1 of `options`, new cards) and "hand_multi"
         (FromHand, min 0: up to `most` hand cards, picked one at a time; _finish_choice gets them as a tuple)."""
-        pile = {"discard": self.discard_pile, "draw": options, "generated": options}.get(kind, self.hand)
+        pile = {"discard": self.discard_pile, "discard_multi": self.discard_pile, "draw": options,
+                "generated": options}.get(kind, self.hand)
         slots = [i for i, c in enumerate(pile) if self._offered(kind, source, c)]
         self._options, self._multi = list(pile), [most, []]  # what _take and the answer read
         if self._ending() or not slots:
             self._finish_choice(source, None)
-        elif len(slots) == 1 and kind not in ("generated", "hand_multi"):
+        elif len(slots) == 1 and kind not in ("generated", "hand_multi", "discard_multi"):
             self._finish_choice(source, self._take(kind, slots[0], source))
         elif self._pausable:
             self.pending_choice = {"kind": kind, "source": base_id(source)}
             if kind in ("draw", "generated"):
                 self.pending_choice["options"] = [str(c) for c in pile]
-            elif kind == "hand_multi":
+            elif kind in ("hand_multi", "discard_multi"):
                 self.pending_choice["left"] = most  # picks left
             elif source == "TOUCH_OF_INSANITY":
                 self.pending_choice["slots"] = slots  # the hand slots offered
         # ponytail: the game prompts the player here too (only Whispering Earring has a selector). Autoplays
         # nest inside other effects, so pausing one needs a stack of paused plays; add it if Havoc's pick matters.
-        elif kind == "hand_multi":  # a random number of random cards
+        elif kind in ("hand_multi", "discard_multi"):  # a random number of random cards
             picks = sorted(self.rng.sample(slots, self.rng.randint(0, min(most, len(slots)))), reverse=True)
-            self._finish_choice(source, tuple(self.hand.pop(i) for i in picks))
+            self._finish_choice(source, tuple(pile.pop(i) for i in picks))
         else:
             self._finish_choice(source, self._take(kind, self.rng.choice(slots), source))
 
@@ -1708,6 +1738,10 @@ class SimCombat:
         if b in ("DISCOVERY", "ATTACK_POTION", "SKILL_POTION", "POWER_POTION", "COLORLESS_POTION", "LIQUID_MEMORIES"):
             if picked:
                 self._add_to_hand(self._free_this_turn(picked))
+            return
+        if b == "NEOWS_FURY":  # CardPileCmd.Add(picks, Hand)
+            for c in picked or ():
+                self._add_to_hand(c)
             return
         if b in ("PURITY", "ASHWATER"):
             for c in picked or ():
@@ -2319,6 +2353,8 @@ class SimCombat:
         if self.pw.get("RadiancePower"):
             self._gain_energy(1)
             self._decrement("RadiancePower")
+        if self.pw.get("EnergyNextTurnPower"):  # AfterEnergyReset, then removed
+            self._gain_energy(self.pw.pop("EnergyNextTurnPower"))
         # BeforeHandDraw: Bolas and Thrumming Hatchet come back from any pile (a full hand sends them to discard).
         for pile in (self.hand, self.draw_pile, self.discard_pile, self.exhaust_pile):
             for card in [c for c in pile if base_id(c) in ("BOLAS", "THRUMMING_HATCHET")]:
@@ -2330,6 +2366,7 @@ class SimCombat:
         draw = HAND_DRAW_COUNT + (2 if "BAG_OF_PREPARATION" in R and self.round == 1 else 0) + \
             (3 if "POCKETWATCH" in R and self.round > 1 and self.cards_last <= 3 else 0)
         draw += 1 if self.pw.get("ClarityPower") else 0  # ModifyHandDraw
+        draw += self.pw.pop("DrawCardsNextTurnPower", 0)  # ModifyHandDraw, removed after the turn starts
         if self.round == 1:  # Innate cards go on top of the draw pile, and the hand draw is at least that many
             innate = [c for c in self.draw_pile if CARDS[c].innate]
             self.draw_pile = [c for c in self.draw_pile if not CARDS[c].innate] + innate
@@ -2457,6 +2494,7 @@ class SimCombat:
             if not self.in_combat:
                 return {"ok": True}
         # DoTurnEnd: Ethereal cards exhaust, then turn-end-in-hand effects (Infection).
+        regret = len(self.hand)  # Regret.BeforeSideTurnEnd: the hand size before anything leaves it
         for c in [c for c in self.hand if self._is_ethereal(c)]:
             self.hand.remove(c)
             self._exhaust(c, ethereal=True)
@@ -2464,7 +2502,19 @@ class SimCombat:
         if not self.in_combat:
             return {"ok": True}
         for c in list(self.hand):  # turnEndCards is fixed before any effect runs (a drawn Infection does nothing)
-            if CARDS[c].end_turn_damage or CARDS[c].end_turn_hp_loss:
+            if c in ("DEBT", "DOUBT", "SHAME", "REGRET"):
+                if c == "DEBT":  # LoseGold(Min(10, gold))
+                    self.gold_gained -= max(0, min(10, self.gold + self.gold_gained))
+                elif c == "REGRET":  # Unblockable, Unpowered
+                    self._lose_hp(regret, from_card=True)
+                else:  # 1 Weak / Frail; newly applied it skips its first tick
+                    name = "weak" if c == "DOUBT" else "frail"
+                    if not getattr(self, name):
+                        self.rt.setdefault("fresh", set()).add(name)
+                    setattr(self, name, getattr(self, name) + 1)
+                if not self.in_combat:
+                    return {"ok": True}
+            elif CARDS[c].end_turn_damage or CARDS[c].end_turn_hp_loss:
                 if CARDS[c].end_turn_damage:
                     self._damage_player(CARDS[c].end_turn_damage)
                 else:
@@ -2545,7 +2595,7 @@ class SimCombat:
                     return
         # PowerCmd.Apply: a debuff newly applied to the player skips its next tick-down,
         # so it survives the end of the enemy turn that applied it.
-        fresh = set()
+        fresh = self.rt.pop("fresh", set())  # Doubt / Shame applied at this turn's end
         for e in alive:
             if not e.in_combat:  # killed earlier this turn (Flame Barrier)
                 continue

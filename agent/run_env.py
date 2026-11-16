@@ -100,6 +100,13 @@ def take_fight_results(run, combat) -> None:
     for card in combat.stolen:  # Thieving Hopper escaped with it
         run.deck.remove(card)
     run.gold += combat.gold_gained
+    # Guilty.AfterCombatEnd: leaves the deck after 5 combats. ponytail: one count for all copies (a second Guilty
+    # taken later shares it); per-copy counts when a run can hold two.
+    if "GUILTY" in run.deck:
+        run.relic_state["guilty"] = run.relic_state.get("guilty", 0) + 1
+        if run.relic_state["guilty"] >= 5:
+            run.deck.remove("GUILTY")
+            run.relic_state["guilty"] = 0
 
 
 class RandomCombat:
@@ -193,7 +200,7 @@ class RunPolicyEnv(gym.Env):
         """One fight with HP, max HP, deck and potions carried in and out. A sim error ends it as a loss."""
         run, env = self.run, self.fight_env
         combat = env.client._combat
-        combat.player_hp, combat.player_max_hp = run.hp, run.max_hp
+        combat.player_hp, combat.player_max_hp, combat.gold = run.hp, run.max_hp, run.gold
         env.encounters, env.deck, env.potions = [encounter], list(run.deck), list(run.potions)
         env.relics, env.relic_state = run.relics, run.relic_state
         before = Counter(p for p in run.potions if p)

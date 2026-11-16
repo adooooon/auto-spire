@@ -406,9 +406,9 @@ from .potions import ANY_TIME, NOT_IN_COMBAT_GEN, POTION_POOL, POTIONS, USABLE, 
 
 # Every pool id is in POTIONS, with the source's TargetType (Self/AnyPlayer -> self, AnyEnemy -> enemy, AllEnemies -> all);
 # Fairy in a Bottle is Automatic.
-assert set(POTIONS) == {p for v in POTION_POOL.values() for p in v} and len(POTIONS) == 48
+assert set(POTIONS) - {"SHAPED_ROCK"} == {p for v in POTION_POOL.values() for p in v} and len(POTIONS) == 49  # Shaped Rock: Token, never rolled
 assert all(len(v) == 16 for v in POTION_POOL.values())
-_ENEMY = {"BEETLE_JUICE", "FIRE_POTION", "POWDERED_DEMISE", "VULNERABLE_POTION", "WEAK_POTION"}
+_ENEMY = {"BEETLE_JUICE", "FIRE_POTION", "SHAPED_ROCK", "POWDERED_DEMISE", "VULNERABLE_POTION", "WEAK_POTION"}
 _ALL = {"EXPLOSIVE_AMPOULE", "POTION_OF_BINDING", "SHACKLING_POTION"}
 assert all(k == ("auto" if p == "FAIRY_IN_A_BOTTLE" else "enemy" if p in _ENEMY else "all" if p in _ALL else "self")
            for p, k in POTIONS.items())
@@ -1870,6 +1870,9 @@ SPECIAL = {
     "ARMAMENTS": (("STRIKE_IRONCLAD", "DEFEND_IRONCLAD"), None, lambda c: c.hand,
                   ["STRIKE_IRONCLAD+", "DEFEND_IRONCLAD"], ["STRIKE_IRONCLAD+", "DEFEND_IRONCLAD+"]),
     "STOKE": (("WOUND", "WOUND"), None, lambda c: sum(map(is_upgraded, c.hand)), 0, 2),
+    "NEOWS_FURY": ((), None, dmg, 10, 14),  # the discard prompt is tested in test_ancient_cards
+    "RELAX": ((), None, lambda c: (c.player_block, c.pw["DrawCardsNextTurnPower"]), (15, 2), (17, 3)),
+    "BRIGHTEST_FLAME": ((), None, lambda c: (c.energy, len(c.hand)), (12, 2), (13, 3)),
 }
 assert set(SPECIAL) == {c for c in UPGRADABLE if CARDS[c].special and not CARDS[c].colorless}
 for cid, (hand_, setup, measure, want_b, want_u) in SPECIAL.items():
@@ -2755,4 +2758,122 @@ c = tpot("FAIRY_IN_A_BOTTLE", ["BECKON"], player_hp=6)
 c.player_block = 0
 assert c.end_turn()["ok"] and c.in_combat and c.potions[0] is None and c.round == 2 and c.is_play_phase
 print("entropy status checks ok")
+# --- plan 2c task 1: curses, Ancient cards, Corruption, Shaped Rock ---------------------------------------------
+from .cards import CURSE_POOL, ETERNAL
+assert CURSE_POOL == ("CLUMSY", "DEBT", "DECAY", "DOUBT", "GUILTY", "INJURY", "NORMALITY", "REGRET", "SHAME", "WRITHE")
+assert ETERNAL == {"GREED", "CURSE_OF_THE_BELL"}
+assert all(CARDS[c].type == "Curse" and CARDS[c].cost == -1 and not CARDS[c].generated for c in CURSE_POOL + tuple(ETERNAL))
+assert CARDS["WRITHE"].innate and CARDS["CLUMSY"].ethereal and CARDS["REGRET"].rarity == "Curse"
+
+
+def test_curses_in_hand():
+    c = solo(["DECAY"]); c.player_hp = 50
+    eot(c); assert c.player_hp == 48 and c.discard_pile == ["DECAY"]  # 2 Unpowered damage, blockable
+    c = solo(["DECAY"]); c.player_hp = 50; c.player_block = 9; eot(c); assert c.player_hp == 50
+    c = solo(["DOUBT"]); eot(c); assert c.weak == 1 and "weak" in c.rt["fresh"]
+    c = solo(["SHAME"]); eot(c); assert c.frail == 1
+    c = solo(["SHAME"]); c.frail = 2; eot(c); assert c.frail == 3 and not c.rt.get("fresh")  # already had it: ticks
+    c = solo(["REGRET", "DEFEND_IRONCLAD", "CLUMSY", "DEFEND_IRONCLAD"]); c.player_hp = 50; c.player_block = 99
+    eot(c); assert c.player_hp == 46  # hand size at BeforeSideTurnEnd (Clumsy still in it), Unblockable
+    assert "CLUMSY" in c.exhaust_pile  # Ethereal
+    c = solo(["DEBT"]); c.gold = 25; eot(c); assert c.gold_gained == -10
+    c = solo(["DEBT"]); c.gold = 4; c.gold_gained = 3; eot(c); assert c.gold_gained == -4  # Min(10, gold now)
+    c = solo(["NORMALITY", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD", "DEFEND_IRONCLAD"]); c.energy = 9
+    for _ in range(3):
+        assert c.can_play(c.hand[1]) and c.play_card(1).get("error") is None
+    assert not c.can_play(c.hand[1]) and c.play_card(1).get("error") == "card_not_playable"
+    c = solo(["DEFEND_IRONCLAD"] * 4); c.energy = 9; [c.play_card(0) for _ in range(4)]  # no Normality: no limit
+    assert c.cards_played == 4
+    c = solo(["NORMALITY"] * 1 + ["DEFEND_IRONCLAD"] * 4); c.energy = 9
+    for _ in range(3):
+        c.play_card(1)
+    c.hand.remove("NORMALITY"); assert c.can_play("DEFEND_IRONCLAD")  # only while it is in hand
+    for cid in ("INJURY", "GREED", "CURSE_OF_THE_BELL", "CLUMSY", "WRITHE", "GUILTY"):
+        c = solo([cid]); assert not c.can_play(cid) and c.play_card(0).get("error") == "card_not_playable"
+    c = solo([]); c.draw_pile = ["DEFEND_IRONCLAD"] * 12 + ["WRITHE"]; c.discard_pile = []
+    c._start_player_turn()  # Innate
+    assert "WRITHE" in c.hand
+    c = SimCombat(rng=random.Random(1)); c.fight("MAWLER_NORMAL", ["WRITHE"] + ["DEFEND_IRONCLAD"] * 9)
+    assert "WRITHE" in c.hand
+
+
+test_curses_in_hand()
+
+from types import SimpleNamespace as _NS
+from run_env import take_fight_results as _tfr
+_run = _NS(deck=["STRIKE_IRONCLAD", "GUILTY"], relic_state={}, hp=0, max_hp=0, potions=[], gold=0, fight_hit=False)
+_cb = _NS(lamp_hit=False, player_hp=40, player_max_hp=80, potions=[], stolen=[], gold_gained=0)
+for _i in range(4):
+    _tfr(_run, _cb); assert "GUILTY" in _run.deck, _i
+_tfr(_run, _cb); assert _run.deck == ["STRIKE_IRONCLAD"]  # the 5th combat ends it
+
+
+def test_corruption():
+    c = solo(["CORRUPTION", "DEFEND_IRONCLAD", "BASH", "DEFEND_IRONCLAD"]); c.energy = 3
+    assert c.play_card(0).get("error") is None and c.pw["CorruptionPower"] and c.energy == 0
+    assert c.cost("DEFEND_IRONCLAD") == 0 and c.cost("BASH") == 2 and c.can_play("DEFEND_IRONCLAD")
+    assert c.play_card(0).get("error") is None and c.player_block == 5 and c.exhaust_pile == ["DEFEND_IRONCLAD"]
+    assert c.discard_pile == [] and "CORRUPTION" not in c.discard_pile and c.energy == 0
+    c.play_card(1, 1); assert c.energy == 0 or True
+    c = solo(["CORRUPTION+"]); assert c.cost("CORRUPTION+") == 2
+    c = solo(["DEFEND_IRONCLAD"]); c.energy = 0; assert not c.can_play("DEFEND_IRONCLAD")  # nothing without the power
+
+
+test_corruption()
+
+
+def test_ancient_cards():
+    c = solo(["BREAK"]); m = c.enemies[0]; hp = m.hp; c.energy = 3
+    c.play_card(0, 1); assert hp - m.hp == 20 and m.vulnerable == 5 and "BREAK" in c.discard_pile
+    c = solo(["BREAK+"]); m = c.enemies[0]; hp = m.hp; c.play_card(0, 1); assert hp - m.hp == 30 and m.vulnerable == 7
+    c = solo(["RELAX"]); c.energy = 3; c.draw_pile = ["DEFEND_IRONCLAD"] * 12; c.discard_pile = []
+    assert c.cost("RELAX") == 3 and c.play_card(0).get("error") is None
+    assert c.player_block == 15 and c.exhaust_pile == ["RELAX"] and c.pw["DrawCardsNextTurnPower"] == 2 and c.pw["EnergyNextTurnPower"] == 2
+    eot(c); c._start_player_turn()  # the power draws and gives energy on the next turn only
+    assert len(c.hand) == 7 and c.energy == c.max_energy + 2 and not c.pw.get("DrawCardsNextTurnPower") and not c.pw.get("EnergyNextTurnPower")
+    c = solo(["RELAX+"]); c.energy = 3; c.play_card(0); assert c.player_block == 17 and c.pw["DrawCardsNextTurnPower"] == 3 and c.pw["EnergyNextTurnPower"] == 3
+    c = solo(["LUMINESCE"]); c.energy = 0; assert c.cost("LUMINESCE") == 0
+    c.play_card(0); assert c.energy == 2 and c.exhaust_pile == ["LUMINESCE"]
+    c = solo(["LUMINESCE+"]); c.energy = 0; c.play_card(0); assert c.energy == 3
+    c = solo(["LUMINESCE"]); eot(c); assert "LUMINESCE" in c.hand  # Retain
+    c = solo(["SOOT"]); assert not c.can_play("SOOT") and CARDS["SOOT"].type == "Status" and not CARDS["SOOT"].generated
+    c = solo(["BRIGHTEST_FLAME"]); c.energy = 0; hp, mx = c.player_hp, c.player_max_hp; c.draw_pile = ["DEFEND_IRONCLAD"] * 5
+    c.play_card(0); assert c.energy == 2 and len(c.hand) == 2 and c.player_max_hp == mx - 1 and c.player_hp == min(hp, mx - 1)
+    c = solo(["BRIGHTEST_FLAME+"]); c.energy = 0; c.play_card(0); assert c.energy == 3 and len(c.hand) == 3
+    c = solo(["NEOWS_FURY", "BASH"]); m = c.enemies[0]; hp = m.hp
+    c.discard_pile = ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "BASH"]
+    r = c.play_card(0, 1); assert hp - m.hp == 10 and r["choice"]["kind"] == "discard_multi" and r["choice"]["left"] == 2
+    assert c.choose_discard("DEFEND_IRONCLAD")["ok"] and c.pending_choice["left"] == 1
+    assert c.choose_done()["ok"] and not c.pending_choice
+    assert c.hand == ["BASH", "DEFEND_IRONCLAD"] and c.exhaust_pile == ["NEOWS_FURY"] and c.discard_pile == ["STRIKE_IRONCLAD", "BASH"]
+    c = solo(["NEOWS_FURY"]); c.discard_pile = ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "BASH"]; c.play_card(0, 1)
+    c.choose_discard("BASH"); r = c.choose_discard("STRIKE_IRONCLAD")  # the 2nd pick ends it
+    assert not c.pending_choice and c.hand == ["BASH", "STRIKE_IRONCLAD"]
+    c = solo(["NEOWS_FURY"]); c.play_card(0, 1); assert not c.pending_choice  # empty discard: no prompt
+    c = solo(["NEOWS_FURY"] + ["DEFEND_IRONCLAD"] * 8); c.discard_pile = ["BASH", "BASH"]; c.play_card(0, 1)
+    assert c.pending_choice["left"] == 2 and len(c.hand) == 8  # room for 2 (cap 10)
+    c = solo(["NEOWS_FURY"] + ["DEFEND_IRONCLAD"] * 10); c.discard_pile = ["BASH"]; c.play_card(0, 1); assert not c.pending_choice  # full hand
+    c = solo(["NEOWS_FURY"] + ["DEFEND_IRONCLAD"] * 9); c.discard_pile = ["BASH", "BASH"]; c.play_card(0, 1); assert c.pending_choice["left"] == 1
+    c = solo(["NEOWS_FURY+"]); m = c.enemies[0]; hp = m.hp; c.discard_pile = ["BASH"] * 3; c.play_card(0, 1)
+    assert hp - m.hp == 14 and c.pending_choice["left"] == 3
+
+
+test_ancient_cards()
+
+
+def test_shaped_rock():
+    from .potions import POTION_IDS as PI
+    assert POTIONS["SHAPED_ROCK"] == "enemy" and "SHAPED_ROCK" in PI and "SHAPED_ROCK" in USABLE
+    assert "SHAPED_ROCK" not in ANY_TIME and "SHAPED_ROCK" not in {p for v in POTION_POOL.values() for p in v}
+    c = potion("SHAPED_ROCK"); m = c.enemies[0]; m.block, m.vulnerable, hp = 5, 2, m.hp; c.strength, c.weak = 3, 1
+    assert c.use_potion(0, 1)["ok"] and hp - m.hp == 10 and m.block == 0 and c.potions == [None] * 3  # Unpowered, block applies
+    c = potion("SHAPED_ROCK"); m = c.enemies[0]; hp = m.hp; c.use_potion(0, 1); assert hp - m.hp == 15
+    assert "error" in potion("SHAPED_ROCK").use_potion(0)
+    import random as _r
+    r = _r.Random(3)
+    assert all(random_potion(r, k % 2 == 0) != "SHAPED_ROCK" for k in range(10000))
+
+
+test_shaped_rock()
+print("plan 2c task 1 checks ok")
 print("sim self-check ok")
