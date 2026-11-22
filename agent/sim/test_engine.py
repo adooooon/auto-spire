@@ -374,8 +374,8 @@ assert set(ENCOUNTER_GROUPS["act1"]) == set(ENCOUNTERS), "env encounter groups o
 from env import END_TURN, STS2CombatEnv  # noqa: E402
 
 env = STS2CombatEnv(encounter=list(ENCOUNTERS), client=SimClient(seed=4), random_decks=True)
-for _ in range(100):
-    env.reset()
+for _i in range(100):
+    env.reset(seed=_i)  # seeded: a hang or invalid action reproduces
     done = False
     while not done:
         _, _, term, trunc, info = env.step(int(rng.choice(env.action_masks().nonzero()[0])))
@@ -1876,7 +1876,7 @@ SPECIAL = {
                   ["STRIKE_IRONCLAD+", "DEFEND_IRONCLAD"], ["STRIKE_IRONCLAD+", "DEFEND_IRONCLAD+"]),
     "STOKE": (("WOUND", "WOUND"), None, lambda c: sum(map(is_upgraded, c.hand)), 0, 2),
     "NEOWS_FURY": ((), None, dmg, 10, 14),  # the discard prompt is tested in test_ancient_cards
-    "RELAX": ((), None, lambda c: (c.player_block, c.pw["DrawCardsNextTurnPower"]), (15, 2), (17, 3)),
+    "RELAX": ((), None, lambda c: (c.player_block, c.pw["DrawCardsNextTurnPower"]), (16, 2), (18, 3)),
     "BRIGHTEST_FLAME": ((), None, lambda c: (c.energy, len(c.hand)), (12, 2), (13, 3)),
 }
 assert set(SPECIAL) == {c for c in UPGRADABLE if CARDS[c].special and not CARDS[c].colorless}
@@ -2834,17 +2834,17 @@ def test_ancient_cards():
     c = solo(["BREAK+"]); m = c.enemies[0]; hp = m.hp; c.play_card(0, 1); assert hp - m.hp == 30 and m.vulnerable == 7
     c = solo(["RELAX"]); c.energy = 3; c.draw_pile = ["DEFEND_IRONCLAD"] * 12; c.discard_pile = []
     assert c.cost("RELAX") == 3 and c.play_card(0).get("error") is None
-    assert c.player_block == 15 and c.exhaust_pile == ["RELAX"] and c.pw["DrawCardsNextTurnPower"] == 2 and c.pw["EnergyNextTurnPower"] == 2
+    assert c.player_block == 16 and c.exhaust_pile == ["RELAX"] and c.pw["DrawCardsNextTurnPower"] == 2 and c.pw["EnergyNextTurnPower"] == 2
     eot(c); c._start_player_turn()  # the power draws and gives energy on the next turn only
     assert len(c.hand) == 7 and c.energy == c.max_energy + 2 and not c.pw.get("DrawCardsNextTurnPower") and not c.pw.get("EnergyNextTurnPower")
-    c = solo(["RELAX+"]); c.energy = 3; c.play_card(0); assert c.player_block == 17 and c.pw["DrawCardsNextTurnPower"] == 3 and c.pw["EnergyNextTurnPower"] == 3
+    c = solo(["RELAX+"]); c.energy = 3; c.play_card(0); assert c.player_block == 18 and c.pw["DrawCardsNextTurnPower"] == 3 and c.pw["EnergyNextTurnPower"] == 3
     c = solo(["LUMINESCE"]); c.energy = 0; assert c.cost("LUMINESCE") == 0
     c.play_card(0); assert c.energy == 2 and c.exhaust_pile == ["LUMINESCE"]
     c = solo(["LUMINESCE+"]); c.energy = 0; c.play_card(0); assert c.energy == 3
     c = solo(["LUMINESCE"]); eot(c); assert "LUMINESCE" in c.hand  # Retain
     c = solo(["SOOT"]); assert not c.can_play("SOOT") and CARDS["SOOT"].type == "Status" and not CARDS["SOOT"].generated
     c = solo(["BRIGHTEST_FLAME"]); c.energy = 0; hp, mx = c.player_hp, c.player_max_hp; c.draw_pile = ["DEFEND_IRONCLAD"] * 5
-    c.play_card(0); assert c.energy == 2 and len(c.hand) == 2 and c.player_max_hp == mx - 1 and c.player_hp == min(hp, mx - 1)
+    c.play_card(0); assert c.energy == 2 and len(c.hand) == 2 and c.player_max_hp == mx - 2 and c.player_hp == min(hp, mx - 2)
     c = solo(["BRIGHTEST_FLAME+"]); c.energy = 0; c.play_card(0); assert c.energy == 3 and len(c.hand) == 3
     c = solo(["NEOWS_FURY", "BASH"]); m = c.enemies[0]; hp = m.hp
     c.discard_pile = ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "BASH"]
@@ -3010,6 +3010,20 @@ def test_sozu_blocks_toad():
 
 
 test_sozu_blocks_toad()
+
+
+def test_entropic_brew_sozu():
+    # TryToProcure fails under Sozu: Entropic Brew ends after its one roll instead of looping on the open slots.
+    import faulthandler
+    faulthandler.dump_traceback_later(20, exit=True)
+    c = rc("SOZU"); c.potions = ["ENTROPIC_BREW", None, None]
+    ref = random.Random(); ref.setstate(c.rng.getstate()); random_potion(ref, in_combat=False)
+    assert c.use_potion(0)["ok"] and c.potions == [None] * 3
+    assert c.rng.getstate() == ref.getstate()  # exactly one random_potion roll
+    faulthandler.cancel_dump_traceback_later()
+
+
+test_entropic_brew_sozu()
 
 
 def test_biiig_hug():

@@ -1110,9 +1110,9 @@ class SimCombat:
         elif pid == "OROBIC_ACID":  # one random Ironclad Attack, Skill and Power (GetDistinctForCombat), free this turn
             for kind in ("Attack", "Skill", "Power"):
                 self._add_to_hand(self._free_this_turn(self.rng.choice([c for c in GENERATED if CARDS[c].type == kind])))
-        elif pid == "ENTROPIC_BREW":  # PotionCmd.TryToProcure until the slots are full
-            while None in self.potions:
-                self._procure_potion(random_potion(self.rng, in_combat=False))
+        elif pid == "ENTROPIC_BREW":  # TryToProcure until the slots are full; a refused procure (Sozu) ends it
+            while None in self.potions and self._procure_potion(random_potion(self.rng, in_combat=False)):
+                pass
         elif pid == "CLARITY":
             self._draw(1)
             self._apply_power("ClarityPower", 3)
@@ -1475,7 +1475,7 @@ class SimCombat:
         elif b == "BRIGHTEST_FLAME":
             self._gain_energy(card.energy)
             self._draw(card.draw)
-            self.player_max_hp -= 1  # CreatureCmd.LoseMaxHp 1: HP drops to the new max
+            self.player_max_hp -= 2  # CreatureCmd.LoseMaxHp 2 (MaxHpVar, not upgraded): HP drops to the new max
             self.player_hp = min(self.player_hp, self.player_max_hp)
         elif b == "ASHEN_STRIKE":
             self._hit(card, target, self._ashen_damage(cid))
