@@ -1180,8 +1180,8 @@ def test_transform_skips_changed_copies():
     assert r.deck_choices() == ["DEFEND_IRONCLAD"]
     # plain transform: result equals the second card
     r = fresh(); r.deck = ["BASH", "STRIKE_IRONCLAD"]; r.pending.append(("deck", ("transform", 2))); r.next_reward()
-    r.rng.choice = lambda pool: "STRIKE_IRONCLAD"
-    r.deck_pick("BASH"); r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None and r.deck == ["STRIKE_IRONCLAD"] * 2
+    results = iter(["STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]); r.rng.choice = lambda pool: next(results)
+    r.deck_pick("BASH"); r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None and r.deck == ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]
     # upgrade / store / clone never revisit a changed slot: upgraded and stored copies leave the plain pool, a clone is one pick
     r = fresh(); r.deck = ["BASH", "BASH"]; r.pending.append(("deck", ("upgrade", 2))); r.next_reward()
     r.deck_pick("BASH"); r.deck_pick("BASH"); assert r.deck == ["BASH+", "BASH+"]
