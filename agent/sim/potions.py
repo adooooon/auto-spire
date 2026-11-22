@@ -40,7 +40,8 @@ POTION_POOL = {
              "FAIRY_IN_A_BOTTLE", "FRUIT_JUICE", "GIGANTIFICATION_POTION", "LIQUID_MEMORIES", "LUCKY_TONIC",
              "MAZALETHS_GIFT", "OROBIC_ACID", "SHACKLING_POTION", "SHIP_IN_A_BOTTLE", "SNECKO_OIL", "SOLDIERS_STEW"),
 }
-MAX_POTION_SLOTS = 5  # with Potion Belt
+MAX_POTION_SLOTS = 5  # with Potion Belt: sizes the existing observation/action blocks (Task 5 appends slots 5-9)
+POTION_CAP = 10  # 3 + Potion Belt 2 + Phial Holster 1 + Alchemical Coffer 4
 
 
 def random_potion(rng, in_combat: bool) -> str:

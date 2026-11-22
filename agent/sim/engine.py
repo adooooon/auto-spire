@@ -724,10 +724,11 @@ class SimCombat:
 
     @property
     def max_energy(self) -> int:
-        # ModifyMaxEnergy: Ectoplasm, Sozu, Prismatic Gem, Philosopher's Stone and Velvet Choker +1 each, Pael's Flesh +1 from turn 3
+        # ModifyMaxEnergy: Ectoplasm, Sozu, Prismatic Gem, Philosopher's Stone and Velvet Choker +1 each, Pael's Flesh +1 from turn 3,
+        # Pumpkin Candle +1 while its Kindle (relic_state, set and counted down by Run) lasts
         R = self.relics
         return PLAYER_MAX_ENERGY + self.pw.get("PyrePower", 0) + ("BREAD" in R and self.round > 1) + \
-            len(R & ENERGY_RELICS) + ("PAELS_FLESH" in R and self.round >= 3)
+            len(R & ENERGY_RELICS) + ("PAELS_FLESH" in R and self.round >= 3) + ("PUMPKIN_CANDLE" in R and self.relic_state.get("kindle", 0) > 0)
 
     def heal(self, amount: int) -> None:
         self.player_hp = min(self.player_max_hp, self.player_hp + amount)

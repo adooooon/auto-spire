@@ -726,9 +726,9 @@ from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rari
 from .potions import MAX_POTION_SLOTS  # noqa: E402
 
 assert [len(v) for v in RELIC_POOL.values()] == [26, 32, 38, 26]
-assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 21
+assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 18
 assert len(RELICS) == 122 + len(ANCIENT_RELICS) - len(INERT_RELICS)
-assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 31, 38, 17]
+assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 32, 38, 19]
 assert relic_rarity("VAJRA") == "COMMON" and relic_rarity("BRIMSTONE") == "SHOP" and MAX_POTION_SLOTS == 5
 
 

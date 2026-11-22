@@ -769,3 +769,266 @@ except AssertionError:
 r = fresh("MOLTEN_EGG"); r.shop = make_shop(random.Random(5), RarityOdds(), 0, RelicBags(random.Random(5)), r.relics)
 assert all(is_upgraded(c) or c == "SPLASH" or CARDS[c].type != "Attack" for c in r.shop.cards[5:])
 print("colorless shop checks ok")
+
+
+# ---- plan 2c task 3: run effects of Neow, Ancient and pool relics ----
+from .cards import ETERNAL, CURSE_POOL, RARES, UPGRADABLE, base_id, is_upgraded
+from .engine import SimCombat
+from .potions import POTION_CAP
+from .relics import COMBAT_RELICS, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, RUN_RELICS
+
+
+def got(*relics, seed=1):
+    r = fresh(seed=seed)
+    for x in relics:
+        r.obtain(x, "test")
+    return r
+
+
+def test_relic_coverage():
+    # No relic in RELICS is a no-op: each has a combat effect or a run effect, and Task 2's placeholders are modeled now.
+    assert RELICS - COMBAT_RELICS <= RUN_RELICS | {r for ids in RELIC_POOL.values() for r in ids}, sorted((RELICS - COMBAT_RELICS) - RUN_RELICS)
+    assert not RUN_RELICS & INERT_RELICS and RUN_RELICS <= RELICS
+    assert not {"DOLLYS_MIRROR", "DINGY_RUG", "LASTING_CANDY"} & INERT_RELICS
+    r = fresh(); s = r.rng.getstate(); r2 = fresh()
+    assert r.event_seed == r2.event_seed and r.rng.getstate() == s  # a function of the seed; drew nothing
+    assert fresh(seed=2).event_seed != r.event_seed
+
+
+def test_max_hp_and_gold():
+    r = got("NUTRITIOUS_OYSTER"); assert r.max_hp == 91 and r.hp == 91
+    r = got("GOLDEN_PEARL"); assert r.gold == 99 + 150
+    r = got("CURSED_PEARL"); assert r.gold == 99 + 333 and r.deck[-1] == "GREED"
+    r = fresh("ECTOPLASM"); r.obtain("CURSED_PEARL", "t"); assert r.gold == 99 and "GREED" in r.deck  # Ectoplasm: no gold from any source
+    r = fresh("ECTOPLASM"); r.gain_gold(50); r.win("Monster"); r.obtain("OLD_COIN", "t"); assert r.gold == 99
+    r = got("SILKEN_TRESS"); assert r.gold == 0
+    r = got("STONE_HUMIDIFIER"); r.hp = 10; r.rest("HEAL"); assert r.max_hp == 85 and r.hp == 10 + 24 + 5
+    r = fresh(); r.hp = 10; r.rest("HEAL"); assert r.max_hp == 80
+    r = got("LEAFY_POULTICE"); assert r.max_hp == 68 and r.hp == 68 and len(r.deck) == 10
+    assert r.deck.count("STRIKE_IRONCLAD") == 4 and r.deck.count("DEFEND_IRONCLAD") == 3 and r.deck.count("BASH") == 1
+    r = fresh(); r.hp = 5; r.lose_max_hp(12); assert r.hp == 5 and r.max_hp == 68
+
+
+def test_card_adds():
+    for relic, cards in (("NEOWS_TORMENT", ["NEOWS_FURY"]), ("STORYBOOK", ["BRIGHTEST_FLAME"]), ("PAELS_HORN", ["RELAX", "RELAX"]),
+                         ("DUSTY_TOME", ["CORRUPTION+"]), ("CALLING_BELL", ["CURSE_OF_THE_BELL"]), ("HEFTY_TABLET", ["INJURY"])):
+        r = got(relic); assert r.deck[10:] == cards, relic
+    r = got("ARCANE_SCROLL"); assert len(r.deck) == 11 and r.deck[-1] in RARES
+    # The Eternal curses stay: Run.remove and Run.transform refuse them; Injury goes like any card.
+    for curse in ETERNAL:
+        r = fresh(); r.gold = 500; r.deck.append(curse)
+        r.shop = make_shop(random.Random(3), RarityOdds(), 0, RelicBags(random.Random(3)))
+        for fn in (lambda: r.remove(curse), lambda: r.transform(len(r.deck) - 1)):
+            try:
+                fn(); raise SystemExit("removed an Eternal curse")
+            except AssertionError:
+                pass
+        assert curse in r.deck
+    r = fresh(); r.gold = 500; r.deck.append("INJURY"); r.shop = make_shop(random.Random(3), RarityOdds(), 0, RelicBags(random.Random(3)))
+    r.remove("INJURY"); assert "INJURY" not in r.deck
+    r = got("ARCHAIC_TOOTH"); assert r.deck[9] == "BREAK" and "BASH" not in r.deck
+    r = fresh(); r.deck[9] = "BASH+"; r.obtain("ARCHAIC_TOOTH", "t"); assert r.deck[9] == "BREAK+"
+    r = fresh(); del r.deck[9]; r.obtain("ARCHAIC_TOOTH", "t"); assert len(r.deck) == 9  # no Bash: nothing (Task 4 doesn't offer it)
+    r = got("NEOWS_TALISMAN")
+    assert r.deck[:4] == ["STRIKE_IRONCLAD"] * 4 and r.deck[4] == "STRIKE_IRONCLAD+" and r.deck[8] == "DEFEND_IRONCLAD+" and r.deck[7] == "DEFEND_IRONCLAD"
+    r = got("SAND_CASTLE"); assert sum(map(is_upgraded, r.deck)) == 6
+    r = fresh(); r.deck[:4] = ["BASH+"] * 4; r.obtain("SAND_CASTLE", "t"); assert sum(map(is_upgraded, r.deck)) == 4 + 6
+
+
+def test_transform():
+    seen = set()
+    for seed in range(300):
+        r = fresh(seed=seed); r.deck[0], r.deck[9] = "STRIKE_IRONCLAD", "BASH+"
+        for i in (0, 9):
+            old = base_id(r.deck[i]); r.transform(i); new = r.deck[i]
+            assert base_id(new) != old and CARDS[new].type != "Curse" and CARDS[new].rarity in ("Common", "Uncommon", "Rare"), new
+            assert not is_upgraded(new) and not CARDS[new].colorless and len(r.deck) == 10
+            seen.add(new)
+        r.transform(1, upgraded=True); assert is_upgraded(r.deck[1]) or base_id(r.deck[1]) not in UPGRADABLE
+    assert len(seen) > 50
+    r = fresh(); r.deck[0] = "MAYHEM"  # a colorless card transforms within the colorless pool
+    r.deck[0] = "DISCOVERY"; r.transform(0); assert CARDS[r.deck[0]].colorless and r.deck[0] != "DISCOVERY"
+    r = fresh(); r.deck[0] = "INJURY"; r.transform(0); assert r.deck[0] in CURSE_POOL and r.deck[0] != "INJURY"
+    r = fresh("MOLTEN_EGG"); r.deck[0] = "STRIKE_IRONCLAD"; r.transform(0)  # the egg upgrades the new card
+    assert CARDS[r.deck[0]].type != "Attack" or is_upgraded(r.deck[0]) or r.deck[0] not in UPGRADABLE
+    r = got("PANDORAS_BOX"); assert not [c for c in r.deck if base_id(c) in ("STRIKE_IRONCLAD", "DEFEND_IRONCLAD")] and r.deck[9] == "BASH"
+    assert len(r.deck) == 10
+
+
+def test_bag_relics():
+    def stocked(*ids):  # every rarity's bag: these relics in this order
+        r = fresh()
+        for rar in r.bags.bags["player"]:
+            r.bags.bags["player"][rar] = list(ids)
+        return r
+    r = stocked("STRAWBERRY", "PEAR", "MANGO"); r.obtain("LARGE_CAPSULE", "t")  # 2 relics, each with its own on-obtain effect
+    assert r.relics >= {"STRAWBERRY", "PEAR", "LARGE_CAPSULE"} and "MANGO" not in r.relics and r.max_hp == 80 + 7 + 10
+    assert r.deck[10:] == ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD"]
+    r = stocked("MANGO"); r.obtain("SMALL_CAPSULE", "t"); assert "MANGO" in r.relics and r.max_hp == 94
+    r = stocked("STRAWBERRY", "PEAR", "MANGO"); r.obtain("CALLING_BELL", "t")  # one per rarity, no rarity roll
+    assert r.relics == {"CALLING_BELL", "STRAWBERRY", "PEAR", "MANGO"} and r.max_hp == 80 + 7 + 10 + 14
+    for seed in range(20):  # Calling Bell: a Common, an Uncommon and a Rare
+        r = got("CALLING_BELL", seed=seed)
+        assert [relic_rarity(x) for x, _ in r.relic_log[1:]] == ["COMMON", "UNCOMMON", "RARE"]
+    r = fresh("BLACK_STAR"); r.win("Elite"); assert [s for _, s in r.relic_log] == ["elite", "elite"]
+    r = fresh(); r.win("Elite"); assert len(r.relic_log) == 1
+    r = fresh("PAELS_WING"); r.sacrifice(); assert r.relic_log == []
+    r.sacrifice(); assert len(r.relic_log) == 1
+    r.sacrifice(); r.sacrifice(); assert len(r.relic_log) == 2
+    # Neow's Bones: 2 other Neow relics (each with its effect), then a random curse.
+    for seed in range(40):
+        r = got("NEOWS_BONES", seed=seed)
+        others = [x for x, s in r.relic_log if s == "neow"]
+        assert len(others) == 2 and "NEOWS_BONES" not in others and set(others) <= set(NEOW_CURSE + NEOW_POSITIVE) | {x for p in NEOW_PAIRS for x in p}
+        assert r.deck[-1] in CURSE_POOL  # the curse comes after both relics
+
+
+def test_lava_rock():
+    r = fresh("LAVA_ROCK"); r.win("Monster"); r.win("Elite"); assert [s for _, s in r.relic_log] == ["elite"]  # not the elite's
+    r = fresh("LAVA_ROCK"); r.win("Boss"); assert [s for _, s in r.relic_log] == ["boss", "boss"]
+    r.win("Boss"); assert len(r.relic_log) == 2  # once
+    r = fresh("LAVA_ROCK"); r.act = 1; r.win("Boss"); assert r.relic_log == []  # Act 1 only
+
+
+def test_silver_crucible():
+    r = got("SILVER_CRUCIBLE")
+    t = next(n for n in r.map.nodes() if n.type == "Treasure")
+    r.node, r.gold = t.parents[0], 0
+    r.enter(t); assert r.gold == 0 and r.relic_log == [("SILVER_CRUCIBLE", "test")]  # the first chest is empty
+    r.node = t.parents[0]; r.enter(t); assert 42 <= r.gold <= 52 and len(r.relic_log) == 2
+    r = got("SILVER_CRUCIBLE", seed=5)  # the first 3 offers come out upgraded, the 4th not
+    for k in range(4):
+        o = r.offer()
+        assert all(is_upgraded(c) or c not in UPGRADABLE for c in o) == (k < 3), (k, o)
+    assert all(not is_upgraded(c) for c in fresh().offer())
+    r = got("SILVER_CRUCIBLE"); o = r.offer(reward=False, rarity="RARE", roll_up=False)
+    assert r.relic_state.get("crucible_offers", 0) == 0  # not a card reward
+
+
+def test_fishing_rod():
+    r = fresh("FISHING_ROD")
+    for k in range(2):
+        r.win("Monster")
+    r.win("Elite")
+    assert not any(map(is_upgraded, r.deck))
+    r.win("Monster"); assert sum(map(is_upgraded, r.deck)) == 1  # the 3rd Monster win; the Elite didn't count
+    for k in range(3):
+        r.win("Monster")
+    assert sum(map(is_upgraded, r.deck)) == 2
+
+
+def test_paels_tooth():
+    r = got("PAELS_TOOTH"); assert ("deck", ("store", 5)) in r.pending
+    r.tooth = stored = ["STRIKE_IRONCLAD", "BASH", "DEFEND_IRONCLAD", "ANGER", "POMMEL_STRIKE"]
+    stored = list(stored)
+    for k in range(5):  # one card back per win, upgraded
+        r.win("Monster")
+        assert len(r.tooth) == 4 - k and len(r.deck) == 10 + k + 1 and is_upgraded(r.deck[-1])
+    assert sorted(base_id(c) for c in r.deck[10:]) == sorted(stored)
+    r.win("Monster"); assert len(r.deck) == 15 and r.tooth == []  # empty: nothing more
+
+
+def test_pumpkin_candle():
+    r = got("PUMPKIN_CANDLE"); assert r.relic_state["kindle"] == 5 and r.rest_options()[-1] == "KINDLE"
+    assert "KINDLE" not in fresh().rest_options()
+
+    def energy(run):
+        c = SimCombat(rng=random.Random(0)); c.relics, c.relic_state = run.relics, run.relic_state
+        c.fight("NIBBITS_WEAK", ["DEFEND_IRONCLAD"] * 10)
+        return c.energy, c.max_energy
+    assert energy(r) == (4, 4)
+    for k in range(5):
+        r.win("Monster")
+    assert r.relic_state["kindle"] == 0 and energy(r) == (3, 3)
+    r.rest("KINDLE"); assert r.relic_state["kindle"] == 5 and energy(r) == (4, 4)
+    r.win("Monster"); assert r.relic_state["kindle"] == 4
+
+
+def test_card_offers():
+    # Hefty Tablet: 3 different Rares, no upgrade roll, plus Injury; Lead Paperweight: 2 colorless; Lost Coffer: cards then a potion.
+    r = got("HEFTY_TABLET"); (k, o), = r.pending
+    assert k == "cards" and len(o) == 3 and len(set(o)) == 3 and all(CARDS[c].rarity == "Rare" and not CARDS[c].colorless for c in o)
+    r = got("LEAD_PAPERWEIGHT"); (k, o), = r.pending
+    assert len(o) == 2 and o[0] != o[1] and all(CARDS[c].colorless for c in o)
+    r = got("LOST_COFFER"); assert [k for k, _ in r.pending] == ["cards", "potion"] and len(r.pending[0][1]) == 3
+    r = got("GLASS_EYE"); assert [k for k, _ in r.pending] == ["cards"] * 5
+    assert [{CARDS[c].rarity for c in o} for _, o in r.pending] == [{"Common"}, {"Common"}, {"Uncommon"}, {"Uncommon"}, {"Rare"}]
+    assert all(len(o) == 3 and len(set(o)) == 3 for _, o in r.pending)
+    r = got("SCROLL_BOXES"); assert r.pending == [("bundle", None)]
+    b = r.bundle(); assert len(b) == 3 and len(set(b)) == 3 and r.deck[10:] == b
+    assert [CARDS[c].rarity for c in b] == ["Common", "Common", "Uncommon"]
+    # Dingy Rug: colorless cards join the offers (never at Common); Driftwood rerolls.
+    r = fresh("DINGY_RUG"); n = sum(CARDS[c].colorless for _ in range(300) for c in r.offer())
+    assert 30 < n < 300 and not any(CARDS[c].colorless and CARDS[c].rarity == "Common" for c in r.offer())
+    assert not any(CARDS[c].colorless for _ in range(100) for c in fresh().offer())
+    r = fresh("DRIFTWOOD"); assert len(r.reroll(elite=True)) == 3
+    # Lasting Candy: the 2nd, 4th ... fight's offer has a 4th card, a Power.
+    r = fresh("LASTING_CANDY")
+    sizes = []
+    for k in range(6):
+        o = r.win("Monster"); sizes.append(len(o))
+        if len(o) == 4:
+            assert CARDS[o[3]].type == "Power" and base_id(o[3]) not in [base_id(c) for c in o[:3]]
+    assert sizes == [3, 4, 3, 4, 3, 4]
+    r = fresh("LASTING_CANDY", "DINGY_RUG"); o = r.win("Monster"); o = r.win("Monster"); assert len(o) == 4
+
+
+def test_deck_prompts():
+    for relic, prompt in (("PRECISE_SCISSORS", ("remove", 1)), ("EMPTY_CAGE", ("remove", 2)), ("PRECARIOUS_SHEARS", ("remove", 2)),
+                          ("BIIIG_HUG", ("remove", 4)), ("POMANDER", ("upgrade", 1)), ("YUMMY_COOKIE", ("upgrade", 4)),
+                          ("NEW_LEAF", ("transform", 1)), ("ASTROLABE", ("transform+", 3)), ("DOLLYS_MIRROR", ("clone", 1)),
+                          ("PAELS_TOOTH", ("store", 5))):
+        r = got(relic); assert r.pending == [("deck", prompt)], relic
+        assert r.next_reward() == ("deck", prompt) and r.pending == []
+    assert got("PRECARIOUS_SHEARS").shears_damage == 16 and got("EMPTY_CAGE").shears_damage == 0
+
+
+def test_potion_cap():
+    r = got("POTION_BELT", "PHIAL_HOLSTER")  # Belt 2 + Phial 1: 6 slots, Phial's 2 potions in the first open ones
+    assert len(r.potions) == 6 and r.potions[:2] != [None] * 2 and r.potions.count(None) == 4
+    r.obtain("ALCHEMICAL_COFFER", "t")  # +4 slots, a potion in each of them
+    assert len(r.potions) == POTION_CAP == 10 and None not in r.potions[6:] and r.potions.count(None) == 4
+    for i in range(10):
+        r.potions[i] = r.potions[i] or "BLOCK_POTION"
+    assert None not in r.potions and not r.procure("FIRE_POTION")  # all 10 filled, a potion from a reward has no slot
+    try:
+        r.gain_potion_slots(1); raise SystemExit("over the cap")
+    except AssertionError:
+        pass
+
+
+def test_sozu_after_phial():
+    r = fresh(); r.obtain("PHIAL_HOLSTER", "t")
+    held = [p for p in r.potions if p]; assert len(held) == 2
+    r.obtain("SOZU", "t")
+    assert [p for p in r.potions if p] == held  # what was already held stays
+    assert not r.procure("BLOCK_POTION") and r.pending == []
+    r.pending.append(("potion", "BLOCK_POTION")); assert r.next_reward() is None  # a potion reward is dropped
+    r.obtain("TINY_MAILBOX", "t"); r.enter(room_of(r, "RestSite")); assert r.next_reward() is None
+    r.obtain("ALCHEMICAL_COFFER", "t"); assert [p for p in r.potions if p] == held and len(r.potions) == 8
+    r.obtain("LOST_COFFER", "t"); assert [k for k, _ in r.pending] == ["cards", "potion"]; r.next_reward(); assert r.next_reward() is None
+    r.potions[2] = "ENTROPIC_BREW"; r.drink(2); assert [p for p in r.potions if p] == held  # Entropic Brew fills nothing
+    r.shop = make_shop(random.Random(1), RarityOdds(), 0, RelicBags(random.Random(1))); r.gold = 999
+    try:
+        r.buy_potion(0); raise SystemExit("bought a potion under Sozu")
+    except AssertionError:
+        pass
+    r.potion_drop = "FIRE_POTION"
+    try:
+        r.take_potion(0); raise SystemExit("took a potion under Sozu")
+    except AssertionError:
+        pass
+    # and Sozu before Phial: the slots come, the potions don't
+    r = fresh("SOZU"); r.obtain("PHIAL_HOLSTER", "t"); assert len(r.potions) == 4 and r.potions == [None] * 4
+
+
+def test_touch_of_orobas():
+    r = fresh(); r.hp = 10; r.win("Monster"); assert r.hp == 16
+    r = fresh("TOUCH_OF_OROBAS"); r.hp = 10; r.win("Monster"); assert r.hp == 22
+
+
+for _t in (test_relic_coverage, test_max_hp_and_gold, test_card_adds, test_transform, test_bag_relics, test_lava_rock,
+           test_silver_crucible, test_fishing_rod, test_paels_tooth, test_pumpkin_candle, test_card_offers, test_deck_prompts,
+           test_potion_cap, test_sozu_after_phial, test_touch_of_orobas):
+    _t()
+print("plan 2c task 3 checks ok")

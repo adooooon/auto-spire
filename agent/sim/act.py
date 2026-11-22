@@ -5,18 +5,20 @@ out. Numbers are from the decompiled source; see docs/game-architecture.md, "Act
 from __future__ import annotations
 
 import random
+import zlib
 from dataclasses import dataclass, field
 
-from .cards import CARDS, COLORLESS, COMMONS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, starter_deck, upgrade
+from .cards import CARDS, COLORLESS, COMMONS, CURSE_POOL, ETERNAL, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, starter_deck, upgrade
 from .engine import ENCOUNTERS, HIVE_BOSSES, HIVE_ELITES, HIVE_NORMALS, HIVE_WEAK, PLAYER_MAX_HP
 from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS
 from .map import ActMap, Node, generate_map
-from .potions import ANY_TIME, POTION_POOL, POTION_SLOTS, USABLE, random_potion
-from .relics import IRONCLAD_RELICS, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
+from .potions import ANY_TIME, POTION_CAP, POTION_POOL, POTION_SLOTS, USABLE, random_potion
+from .relics import IRONCLAD_RELICS, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
 
 STARTING_GOLD = 99  # Ironclad.StartingGold
 GOLD = {"Monster": (10, 20), "Elite": (35, 45), "Boss": (100, 100)}  # EncounterModel.Min/MaxGoldReward
 BURNING_BLOOD_HEAL = 6
+BLACK_BLOOD_HEAL = 12  # Touch of Orobas swaps Burning Blood for Black Blood
 REST_HEAL = 0.3  # HealRestSiteOption: 30% of max HP
 UPGRADE_ODDS_PER_ACT = 0.25  # CardFactory.UpgradedCardOddScaling at A0: act index x this, non-Rares only
 MAX_LIFTS = 3  # Girya.maxLifts
@@ -33,6 +35,19 @@ BLOOD_POTION_HEAL = 0.2
 RELIC_PRICE = {"COMMON": 175, "UNCOMMON": 225, "RARE": 275, "SHOP": 200}  # RelicModel.MerchantCost
 SHOP_RELICS = 3  # MerchantInventory.PopulateRelicEntries: two rolled, then one SHOP
 FALL_THROUGH = ("SHOP", "COMMON", "UNCOMMON", "RARE")  # RelicGrabBag.GetAvailableDeque
+BASIC_STRIKE_DEFEND = ("STRIKE_IRONCLAD", "DEFEND_IRONCLAD")  # IsBasicStrikeOrDefend
+# Relic on-obtain tables (AfterObtained): cards added, gold gained, and the deck prompts it opens, each ("deck", (kind, n)) for
+# Task 4 to answer. "transform+" is Astrolabe's: its results are upgraded (CardCmd.Upgrade after CreateRandomCardForTransform).
+OBTAIN_CARDS = {"NEOWS_TORMENT": ("NEOWS_FURY",), "STORYBOOK": ("BRIGHTEST_FLAME",), "PAELS_HORN": ("RELAX", "RELAX"),
+                "DUSTY_TOME": ("CORRUPTION+",), "CURSED_PEARL": ("GREED",), "CALLING_BELL": ("CURSE_OF_THE_BELL",),
+                "HEFTY_TABLET": ("INJURY",)}
+OBTAIN_GOLD = {"GOLDEN_PEARL": 150, "CURSED_PEARL": 333}
+OBTAIN_DECK = {"PRECISE_SCISSORS": ("remove", 1), "EMPTY_CAGE": ("remove", 2), "PRECARIOUS_SHEARS": ("remove", 2),
+               "BIIIG_HUG": ("remove", 4), "POMANDER": ("upgrade", 1), "YUMMY_COOKIE": ("upgrade", 4), "NEW_LEAF": ("transform", 1),
+               "ASTROLABE": ("transform+", 3), "DOLLYS_MIRROR": ("clone", 1), "PAELS_TOOTH": ("store", 5)}
+SHEARS_DAMAGE = 16  # PrecariousShears: Unpowered, after its 2 removals
+KINDLE = 5  # PumpkinCandle.kindleAmount
+GLASS_EYE = ("COMMON", "COMMON", "UNCOMMON", "UNCOMMON", "RARE")
 
 # The Ironclad pool by rarity. Armaments goes last in COMMON (it isn't in COMMONS) so seeded offers keep their order.
 REWARD_POOLS = {"COMMON": COMMONS + ("ARMAMENTS",), "UNCOMMON": UNCOMMONS, "RARE": RARES}
@@ -86,18 +101,36 @@ class RarityOdds:
         return "RARE" if r < rare else "UNCOMMON" if r < rare + 0.37 else "COMMON"
 
 
+def card_pool(rarity: str, colorless: str | None = None) -> list[str]:
+    """What a reward draws from at one rarity: the Ironclad pool, plus the colorless cards of that rarity with Dingy Rug
+    ("add") or alone ("only", Lead Paperweight). Splash is never created (it needs other characters' Attacks)."""
+    extra = [c for c in COLORLESS if CARDS[c].rarity.upper() == rarity and c not in NOT_BUYABLE] if colorless else []
+    return extra if colorless == "only" else list(REWARD_POOLS[rarity]) + extra
+
+
+def roll_upgrade(rng: random.Random, card: str, rarity: str, act: int) -> str:
+    """RollForUpgrade: act x 0.25 for non-Rares; no roll is drawn at act 0, so Act 1 seeds are unchanged."""
+    if rarity != "RARE" and act and card in UPGRADABLE and rng.random() <= act * UPGRADE_ODDS_PER_ACT:
+        return upgrade(card)
+    return card
+
+
 def offer(rng: random.Random, odds: RarityOdds, elite: bool = False, boss: bool = False,
-          base: bool = False, act: int = 0) -> list[str]:
-    """CardFactory.CreateForReward: 3 cards, no repeats, each upgraded with RollForUpgrade's chance (act x 0.25 for
-    non-Rares; no roll is drawn at 0, so Act 1 seeds are unchanged). base: not an encounter reward, offset untouched."""
+          base: bool = False, act: int = 0, n: int = 3, rarity: str | None = None, colorless: str | None = None,
+          roll_up: bool = True) -> list[str]:
+    """CardFactory.CreateForReward: n cards, no repeats, each upgraded with RollForUpgrade's chance. base: not an encounter
+    reward, offset untouched. rarity: Uniform odds, every card of that rarity (Glass Eye, Hefty Tablet); roll_up False is
+    NoUpgradeRoll. A rolled rarity with no card left moves up (GetNextAllowedRarity), as colorless has no Commons."""
     out: list[str] = []
-    for _ in range(3):
-        rarity = odds.roll_base(rng) if base else odds.roll(rng, elite, boss)
+    for _ in range(n):
+        r = rarity or (odds.roll_base(rng) if base else odds.roll(rng, elite, boss))
         seen = {base_id(c) for c in out}  # the game blacklists by base card
-        card = rng.choice([c for c in REWARD_POOLS[rarity] if c not in seen])
-        out.append(card)
-        if rarity != "RARE" and act and card in UPGRADABLE and rng.random() <= act * UPGRADE_ODDS_PER_ACT:
-            out[-1] = upgrade(card)
+        pool = [c for c in card_pool(r, colorless) if c not in seen]
+        while not pool:
+            r = NEXT_RARITY[r]
+            pool = [c for c in card_pool(r, colorless) if c not in seen]
+        card = rng.choice(pool)
+        out.append(roll_upgrade(rng, card, r, act) if roll_up else card)
     return out
 
 
@@ -302,6 +335,7 @@ class Run:
 
     def __init__(self, rng: random.Random):
         self.rng = rng
+        self.event_seed = zlib.crc32(repr(rng.getstate()).encode())  # seeds the Ancients' own option rngs; draws nothing
         self.act = 0
         self.normal_pool, self.elite_pool, self.event_allowed = NORMALS, ELITES, EVENT_ALLOWED
         self.map: ActMap = generate_map(rng)
@@ -320,7 +354,11 @@ class Run:
         self.potions: list[str | None] = [None] * POTION_SLOTS
         self.potion_odds = PotionOdds()
         self.potion_drop: str | None = None  # the potion next_reward last surfaced, until taken or skipped
-        self.pending: list[tuple[str, object]] = []  # ("cards", offer) | ("potion", pid), in order
+        # ("cards", offer) | ("potion", pid) | ("deck", (kind, n)) | ("bundle", None), in order. Task 4 answers the last two.
+        self.pending: list[tuple[str, object]] = []
+        self.in_win = False  # inside win(): the card offers are encounter rewards (Lasting Candy)
+        self.tooth: list[str] = []  # Pael's Tooth's stored cards
+        self.shears_damage = 0  # Precarious Shears' Unpowered damage, due when its removal prompt closes
         self.events = sorted(EVENT_ALLOWED)
         rng.shuffle(self.events)  # ActModel.GenerateRooms
         self.events_visited = 0  # RoomSet.eventsVisited
@@ -336,7 +374,7 @@ class Run:
     def gain_gold(self, amount: int) -> None:
         """PlayerCmd.GainGold: Bowler Hat on the decimal, then truncated; then Dragon Fruit."""
         amount = int(amount * 1.25 if "BOWLER_HAT" in self.relics else amount)
-        if amount <= 0:
+        if amount <= 0 or "ECTOPLASM" in self.relics:  # ModifyGoldGained -> 0
             return
         self.gold += amount
         if "DRAGON_FRUIT" in self.relics:
@@ -345,6 +383,11 @@ class Run:
     def gain_max_hp(self, amount: int) -> None:
         self.max_hp += amount
         self.hp += amount
+
+    def lose_max_hp(self, amount: int) -> None:
+        """CreatureCmd.LoseMaxHp: max HP floors at 1 and current HP follows it down."""
+        self.max_hp = max(1, self.max_hp - amount)
+        self.hp = min(self.hp, self.max_hp)
 
     def heal(self, amount: int) -> None:
         self.hp = min(self.max_hp, self.hp + amount)
@@ -358,9 +401,49 @@ class Run:
                 self.relic_state["lizard_used"] = 1
                 self.hp = max(1, self.max_hp * 50 // 100)
 
-    def offer(self, **kw) -> list[str]:
-        """offer() as the player sees it: Eggs (any rarity) and a lit Lava Lamp (after a fight with no hit) upgrade the cards."""
-        return [upgrade(c) if self.lava_ok else egg_upgrade(c, self.relics) for c in offer(self.rng, self.card_odds, act=self.act, **kw)]
+    def offer(self, reward: bool = True, **kw) -> list[str]:
+        """offer() as the player sees it. reward: a CardReward (IsCardReward), which Dingy Rug adds colorless cards to and Silver
+        Crucible upgrades (its first 3); inside win() Lasting Candy adds a Power every 2nd fight. Eggs (any rarity) and a lit
+        Lava Lamp (after a fight with no hit) upgrade the cards."""
+        if reward and "DINGY_RUG" in self.relics:
+            kw.setdefault("colorless", "add")
+        cards = offer(self.rng, self.card_odds, act=self.act, **kw)
+        if self.in_win and self.relic_state.get("lasting_candy", 0) % 2 == 0 and "LASTING_CANDY" in self.relics:
+            cards += self._candy_power(cards, kw.get("colorless"))
+        if reward and "SILVER_CRUCIBLE" in self.relics and self.relic_state.get("crucible_offers", 0) < 3:
+            self.relic_state["crucible_offers"] = self.relic_state.get("crucible_offers", 0) + 1
+            cards = [upgrade(c) for c in cards]
+        return [upgrade(c) if self.lava_ok else egg_upgrade(c, self.relics) for c in cards]
+
+    def reroll(self, **kw) -> list[str]:
+        """Driftwood: a card reward can be rerolled once, a fresh offer made the same way. The caller counts the once per reward.
+        ponytail: the reroll is the same options again (RerollOptions == Options), so Dingy Rug and Crucible apply as before."""
+        assert "DRIFTWOOD" in self.relics
+        return self.offer(**kw)
+
+    def _candy_power(self, cards: list[str], colorless: str | None) -> list[str]:
+        """Lasting Candy: one more card, a Power from the offer's pool that isn't in it (any Power if all are). Source Other, so
+        the base rarity odds, which leave the offset alone. ponytail: Elite and boss offers use the regular base odds too."""
+        have = {base_id(c) for c in cards}
+        powers = {r: [c for c in card_pool(r, colorless) if CARDS[c].type == "Power"] for r in REWARD_POOLS}
+        fresh = {r: [c for c in ps if c not in have] for r, ps in powers.items()}
+        pool = fresh if any(fresh.values()) else powers
+        r = self.card_odds.roll_base(self.rng)
+        while not pool[r]:
+            r = NEXT_RARITY[r]
+        return [roll_upgrade(self.rng, self.rng.choice(pool[r]), r, self.act)]
+
+    def sacrifice(self) -> None:
+        """Pael's Wing: sacrificing a card reward (instead of taking or skipping it); every 2nd one gives a bag relic."""
+        n = self.relic_state["pael_wing"] = self.relic_state.get("pael_wing", 0) + 1
+        if n % 2 == 0:
+            self.relic_from_bag("wing")
+
+    def relic_from_bag(self, source: str, rarity: str | None = None) -> str:
+        """RelicFactory.PullNextRelicFromFront (a rolled rarity unless given) + Obtain, so its own on-obtain effect runs."""
+        relic = self.bags.pull("player", rarity or roll_relic_rarity(self.rng))
+        self.obtain(relic, source)
+        return relic
 
     def add_card(self, card: str) -> None:
         if any(r in self.relics and CARDS[card].type == t for r, t in EGGS.items()):
@@ -379,12 +462,12 @@ class Run:
         return raw * pct // 100
 
     def next_reward(self) -> tuple[str, object] | None:
-        """Pop pending until something needs a decision. An unmodeled potion is used up and skipped."""
+        """Pop pending until something needs a decision. An unmodeled potion is used up and skipped, as is any under Sozu."""
         while self.pending:
             kind, what = self.pending.pop(0)
-            if kind == "cards":
+            if kind != "potion":
                 return kind, what
-            if what in USABLE:
+            if what in USABLE and "SOZU" not in self.relics:
                 self.potion_drop = what
                 return kind, what
             self.potion_drop = None
@@ -418,10 +501,13 @@ class Run:
         elif room == "Event":
             self.start_event(self.pull_event())
         elif room == "Treasure":
-            # OneOffSynchronizer.cs:133: NextInt(42, 53), upper bound exclusive
-            relic = self.bags.pull("shared", roll_relic_rarity(self.rng))
-            self.gain_gold(self.rng.randint(42, 52))  # the gold is awarded before the relic is picked up
-            self.obtain(relic, "treasure")
+            if "SILVER_CRUCIBLE" in self.relics:
+                n = self.relic_state["crucible_chests"] = self.relic_state.get("crucible_chests", 0) + 1
+            if "SILVER_CRUCIBLE" not in self.relics or n > 1:  # ShouldGenerateTreasure: the first chest has neither gold nor relic
+                # OneOffSynchronizer.cs:133: NextInt(42, 53), upper bound exclusive
+                relic = self.bags.pull("shared", roll_relic_rarity(self.rng))
+                self.gain_gold(self.rng.randint(42, 52))  # the gold is awarded before the relic is picked up
+                self.obtain(relic, "treasure")
         if node.type == "Unknown" and "PLANISPHERE" in self.relics:
             self.heal(5)
         return room
@@ -510,29 +596,37 @@ class Run:
     def win(self, room: str) -> list[str]:
         """_win with Lava Lamp lit for its card offers when the fight (run.fight_hit, set by the env) took no hit."""
         self.lava_ok = "LAVA_LAMP" in self.relics and not self.fight_hit
+        self.in_win = True
         try:
             return self._win(room)
         finally:
-            self.lava_ok = False
+            self.lava_ok = self.in_win = False
 
     def _win(self, room: str) -> list[str]:
         """After a won fight: Burning Blood, gold, a potion roll (sets potion_drop) and the card offer.
         After the boss the run ends, so neither the potion nor the card offer is rolled."""
-        self.heal(BURNING_BLOOD_HEAL)
+        self.heal(BLACK_BLOOD_HEAL if "TOUCH_OF_OROBAS" in self.relics else BURNING_BLOOD_HEAL)
+        self._after_combat(room)
         self.gain_gold(self.rng.randint(*GOLD[room]))
         if "AMETHYST_AUBERGINE" in self.relics:
             self.gain_gold(15)
         if room == "Boss" and self.act == 1:  # where the sim's run ends
             return []
-        if room == "Boss":  # RewardsSet: gold, a potion roll and an all-Rare card offer, and no relic
+        if room == "Boss":  # RewardsSet: gold, a potion roll and an all-Rare card offer, and no relic (Lava Rock adds 2)
             potion = roll_potions(self.rng)[0] if self.potion_odds.roll(self.rng, False, False) else None
             if potion:
                 self.pending.append(("potion", potion))
+            if "LAVA_ROCK" in self.relics and self.act == 0 and not self.relic_state.get("lava_rock"):
+                self.relic_state["lava_rock"] = 1
+                for _ in range(2):
+                    self.relic_from_bag("boss")
             return self.offer(boss=True)
         # Rewards are generated (and modified by held relics) before the elite's relic is picked up.
         force, wheel, star = (r in self.relics for r in ("WHITE_BEAST_STATUE", "PRAYER_WHEEL", "WHITE_STAR"))
         if room == "Elite":
-            self.obtain(self.bags.pull("player", roll_relic_rarity(self.rng)), "elite")
+            self.relic_from_bag("elite")
+            if "BLACK_STAR" in self.relics:
+                self.relic_from_bag("elite")
         potion = roll_potions(self.rng)[0] if self.potion_odds.roll(self.rng, room == "Elite", force) else None
         offered = self.offer(elite=room == "Elite")
         if room == "Monster" and wheel:
@@ -542,6 +636,21 @@ class Run:
         if potion:
             self.pending.append(("potion", potion))
         return offered
+
+    def _after_combat(self, room: str) -> None:
+        """AfterCombatEnd of the won fight: Pumpkin Candle's Kindle, Fishing Rod (Monster rooms), Lasting Candy's count and
+        Pael's Tooth giving one stored card back, upgraded."""
+        st = self.relic_state
+        if "PUMPKIN_CANDLE" in self.relics:
+            st["kindle"] = max(st.get("kindle", 0) - 1, 0)
+        if "FISHING_ROD" in self.relics and room == "Monster":
+            st["fishing_rod"] = st.get("fishing_rod", 0) + 1
+            if st["fishing_rod"] % 3 == 0:
+                self._random_upgrades(1)
+        if "LASTING_CANDY" in self.relics:
+            st["lasting_candy"] = st.get("lasting_candy", 0) + 1
+        if self.tooth:
+            self.add_card(upgrade(self.tooth.pop(self.rng.randrange(len(self.tooth)))))
 
     def next_act(self) -> None:
         """RunManager.EnterAct, then Act 2's Ancient: a new map, rooms and events, healed to full (A0). Its relic
@@ -579,27 +688,32 @@ class Run:
 
     def rest_options(self) -> list[str]:
         """RestSiteOptions in the game's order: Heal, Smith (enabled iff something is upgradable), Girya's Lift
-        (until 3 lifts), Shovel's Dig."""
+        (until 3 lifts), Shovel's Dig, Pumpkin Candle's Kindle."""
         return (["HEAL"] + ["SMITH"] * any(c in UPGRADABLE for c in self.deck)
                 + ["LIFT"] * ("GIRYA" in self.relics and self.relic_state.get("girya", 0) < MAX_LIFTS)
-                + ["DIG"] * ("SHOVEL" in self.relics))
+                + ["DIG"] * ("SHOVEL" in self.relics) + ["KINDLE"] * ("PUMPKIN_CANDLE" in self.relics))
 
     def rest(self, option: str, card: str | None = None) -> None:
         """Choose a rest site option. card: the base id to Smith."""
         assert option in self.rest_options(), (option, self.rest_options())
         if option == "HEAL":
             self.heal(int(self.max_hp * REST_HEAL) + (15 if "REGAL_PILLOW" in self.relics else 0))
+            if "STONE_HUMIDIFIER" in self.relics:  # AfterRestSiteHeal
+                self.gain_max_hp(5)
+        elif option == "KINDLE":
+            self.relic_state["kindle"] = self.relic_state.get("kindle", 0) + KINDLE
         elif option == "SMITH":
             self.upgrade_card(card)
         elif option == "LIFT":
             self.relic_state["girya"] = self.relic_state.get("girya", 0) + 1
         else:  # DigRestSiteOption: PullNextRelicFromFront with a rolled rarity
-            self.obtain(self.bags.pull("player", roll_relic_rarity(self.rng)), "dig")
+            self.relic_from_bag("dig")
 
     def remove(self, card: str) -> None:
         s = self.shop
         price = self.price(s.removal_price)
         card = card if card in self.deck else card + "+"  # the policy names base ids; an upgraded copy goes if no plain one is left
+        assert base_id(card) not in ETERNAL, card  # Eternal: not removable
         assert not s.removal_used and self.gold >= price and card in self.deck
         self.gold -= price
         self.spent += price
@@ -607,15 +721,72 @@ class Run:
         self.removals += 1
         s.removal_used = True
 
+    def transform(self, i: int, upgraded: bool = False) -> None:
+        """CardCmd.Transform of deck[i] into CardFactory.CreateRandomCardForTransform's pick, in the same place: a Common, Uncommon
+        or Rare of its pool (the Ironclad's, the colorless one for a colorless card, the curses for a curse) other than the
+        card itself. The upgrade isn't kept; Astrolabe upgrades its results (upgraded=True). The new card gets ModifyCardBeingAddedToDeck (Eggs).
+        ponytail: Wound (the sim's quest card) is treated as an Event-rarity card, so it moves to the colorless pool."""
+        old = base_id(self.deck[i])
+        assert old not in ETERNAL, old  # not transformable
+        card = CARDS[old]
+        if card.rarity == "Curse":
+            pool = [c for c in CURSE_POOL if c != old]
+        elif card.colorless or card.rarity in ("Ancient", "Event", "Token", "Status"):
+            pool = [c for c in COLORLESS if c != old and c not in NOT_BUYABLE]
+        else:
+            pool = [c for r in REWARD_POOLS for c in card_pool(r) if c != old]
+        new = self.rng.choice(pool)
+        self.deck[i] = egg_upgrade(upgrade(new) if upgraded else new, self.relics)
+
+    def _random_upgrades(self, n: int, ctype: str | None = None) -> None:
+        """n random upgradable deck cards (of one type) are upgraded."""
+        ups = [i for i, c in enumerate(self.deck) if c in UPGRADABLE and (ctype is None or CARDS[c].type == ctype)]
+        for i in self.rng.sample(ups, min(n, len(ups))):
+            self.deck[i] = upgrade(self.deck[i])
+
+    def procure(self, pid: str, slot: int | None = None) -> bool:
+        """PotionCmd.TryToProcure: into `slot` or the first open one; False if full or under Sozu (ShouldProcurePotion)."""
+        if "SOZU" in self.relics:
+            return False
+        if slot is None:
+            if None not in self.potions:
+                return False
+            slot = self.potions.index(None)
+        elif self.potions[slot] is not None:
+            return False
+        self.potions[slot] = pid
+        return True
+
+    def gain_potion_slots(self, n: int) -> None:
+        """PlayerCmd.GainMaxPotionCount. POTION_CAP = Potion Belt, Phial Holster and Alchemical Coffer together."""
+        assert len(self.potions) + n <= POTION_CAP, (len(self.potions), n)
+        self.potions += [None] * n
+
+    def bundle(self) -> list[str]:
+        """Scroll Boxes: 2 bundles of 2 Commons and 1 Uncommon (6 different cards), and one of them is added to the deck.
+        ponytail: a random bundle, not the player's choice (never better than choosing)."""
+        have: set[str] = set()
+        bundles = []
+        for _ in range(2):
+            b = []
+            for r in ("COMMON", "COMMON", "UNCOMMON"):
+                b.append(self.rng.choice([c for c in REWARD_POOLS[r] if c not in have]))
+                have.add(b[-1])
+            bundles.append(b)
+        pick = self.rng.choice(bundles)
+        for c in pick:
+            self.add_card(c)
+        return pick
+
     def take_potion(self, slot: int) -> None:
         """Put potion_drop in `slot`, discarding whatever was there."""
-        assert self.potion_drop in USABLE, self.potion_drop
+        assert self.potion_drop in USABLE and "SOZU" not in self.relics, self.potion_drop
         self.potions[slot], self.potion_drop = self.potion_drop, None
 
     def buy_potion(self, k: int) -> None:
         s = self.shop
         pid, price = s.potions[k], self.price(s.potion_prices[k])
-        assert pid in USABLE and self.gold >= price and None in self.potions, (pid, price, self.gold, self.potions)
+        assert pid in USABLE and self.gold >= price and None in self.potions and "SOZU" not in self.relics, (pid, price, self.gold, self.potions)
         self.gold -= price
         self.spent += price
         self.potions[self.potions.index(None)] = pid
@@ -641,14 +812,88 @@ class Run:
         elif relic == "POTION_BELT":
             self.potions += [None] * 2
         elif relic in ("WHETSTONE", "WAR_PAINT"):  # 2 random un-upgraded Attacks / Skills, upgraded now
-            kind = "Attack" if relic == "WHETSTONE" else "Skill"
-            ups = [i for i, c in enumerate(self.deck) if c in UPGRADABLE and CARDS[c].type == kind]
-            for i in self.rng.sample(ups, min(2, len(ups))):
-                self.deck[i] = upgrade(self.deck[i])
+            self._random_upgrades(2, "Attack" if relic == "WHETSTONE" else "Skill")
         elif relic == "ORRERY":
             self.pending += [("cards", self.offer(base=True)) for _ in range(5)]
         elif relic == "CAULDRON":
             self.pending += [("potion", roll_potions(self.rng)[0]) for _ in range(5)]
+        else:
+            self._obtain_ancient(relic)
+
+    def _obtain_ancient(self, relic: str) -> None:
+        """AfterObtained of the Neow, Ancient and run-level pool relics (the Task 4 prompts are left in pending)."""
+        deck, rng = self.deck, self.rng
+        for card in OBTAIN_CARDS.get(relic, ()):
+            self.add_card(card)
+        if relic in OBTAIN_GOLD:
+            self.gain_gold(OBTAIN_GOLD[relic])
+        if relic in OBTAIN_DECK:
+            self.pending.append(("deck", OBTAIN_DECK[relic]))
+        if relic == "PRECARIOUS_SHEARS":
+            self.shears_damage += SHEARS_DAMAGE
+        elif relic == "NUTRITIOUS_OYSTER":
+            self.gain_max_hp(11)
+        elif relic == "LEAFY_POULTICE":  # the first basic Strike and the first basic Defend
+            self.lose_max_hp(12)
+            for basic in BASIC_STRIKE_DEFEND:
+                i = next((i for i, c in enumerate(deck) if base_id(c) == basic), None)
+                if i is not None:
+                    self.transform(i)
+        elif relic == "NEOWS_TALISMAN":  # the last basic Strike and the last basic Defend
+            for basic in BASIC_STRIKE_DEFEND:
+                i = next((i for i in reversed(range(len(deck))) if base_id(deck[i]) == basic), None)
+                if i is not None:
+                    deck[i] = upgrade(deck[i])
+        elif relic == "PANDORAS_BOX":
+            for i in [i for i, c in enumerate(deck) if base_id(c) in BASIC_STRIKE_DEFEND]:
+                self.transform(i)
+        elif relic == "ARCANE_SCROLL":
+            self.add_card(rng.choice(RARES))  # Uniform odds, NoUpgradeRoll
+        elif relic == "HEFTY_TABLET":
+            self.pending.append(("cards", self.offer(reward=False, rarity="RARE", roll_up=False)))
+        elif relic == "LEAD_PAPERWEIGHT":
+            self.pending.append(("cards", self.offer(reward=False, base=True, n=2, colorless="only")))
+        elif relic == "LOST_COFFER":
+            self.pending += [("cards", self.offer(base=True)), ("potion", roll_potions(rng)[0])]
+        elif relic == "GLASS_EYE":
+            self.pending += [("cards", self.offer(rarity=r)) for r in GLASS_EYE]
+        elif relic == "SCROLL_BOXES":
+            self.pending.append(("bundle", None))
+        elif relic == "LARGE_CAPSULE":
+            for _ in range(2):
+                self.relic_from_bag("capsule")
+            for card in BASIC_STRIKE_DEFEND:
+                self.add_card(card)
+        elif relic == "SMALL_CAPSULE":
+            self.relic_from_bag("capsule")
+        elif relic == "CALLING_BELL":
+            for r in ("COMMON", "UNCOMMON", "RARE"):
+                self.relic_from_bag("bell", r)
+        elif relic == "PHIAL_HOLSTER":
+            self.gain_potion_slots(1)
+            for pid in roll_potions(rng, 2):
+                self.procure(pid)
+        elif relic == "ALCHEMICAL_COFFER":
+            first = len(self.potions)
+            self.gain_potion_slots(4)
+            for k, pid in enumerate(roll_potions(rng, 4)):
+                self.procure(pid, first + k)
+        elif relic == "SAND_CASTLE":
+            self._random_upgrades(6)
+        elif relic == "SILKEN_TRESS":  # ponytail: its Glam half (enchantments) is left out
+            self.gold = 0
+        elif relic == "PUMPKIN_CANDLE":
+            self.relic_state["kindle"] = self.relic_state.get("kindle", 0) + KINDLE
+        elif relic == "ARCHAIC_TOOTH":  # Bash -> Break, keeping the upgrade
+            i = next((i for i, c in enumerate(deck) if base_id(c) == "BASH"), None)
+            if i is not None:
+                deck[i] = "BREAK+" if deck[i].endswith("+") else "BREAK"
+        elif relic == "NEOWS_BONES":  # 2 other Neow relics, each with its own effect and prompts, then a random curse
+            others = [r for r in NEOW_CURSE + NEOW_POSITIVE + tuple(r for p in NEOW_PAIRS for r in p) if r != relic]
+            rng.shuffle(others)
+            for other in others[:2]:
+                self.obtain(other, "neow")
+            self.add_card(rng.choice(CURSE_POOL))
 
     def buy_relic(self, k: int) -> None:
         s = self.shop
@@ -673,5 +918,5 @@ class Run:
         elif pid == "FRUIT_JUICE":
             self.gain_max_hp(5)
         else:
-            while None in self.potions:
-                self.potions[self.potions.index(None)] = random_potion(self.rng, in_combat=False)
+            for slot in [i for i, p in enumerate(self.potions) if p is None]:
+                self.procure(random_potion(self.rng, in_combat=False), slot)

@@ -176,8 +176,10 @@ class RunPolicyEnv(gym.Env):
             self.decision = self.back
         elif reward[0] == "cards":
             self.offered, self.decision = reward[1], "pick"
-        else:
+        elif reward[0] == "potion":
             self.decision = "potion"
+        else:  # ponytail: a ("deck", ...) or ("bundle", None) prompt has no decision until plan 2c task 5; it is skipped (Dolly's Mirror from a shop)
+            self._advance()
 
     def after_fight(self, won: bool) -> tuple[float, bool]:
         """Reward and done after a fight; on a win, the card offer becomes the next decision."""
