@@ -1086,6 +1086,17 @@ assert fresh(3).run.ancient_opts == env.run.ancient_opts
 cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=0), heal=False)
 assert cenv.reset(seed=0)[0].shape == (COMBAT_OBS,) == cenv.observation_space.shape and cenv.action_masks().shape == (COMBAT_ACTIONS,)
 
+# The Ancient observation block: option relic one-hots, then (on a deck prompt) the kind and picks left / 5.
+env = fresh(3)
+o, base = env._obs(), len(env._obs()) - ANCIENT_OBS
+env.run.ancient_opts[:] = ["PRECISE_SCISSORS", "GOLDEN_PEARL", "LAVA_ROCK"]
+o = env._obs()[base:]
+for i, r in enumerate(env.run.ancient_opts):
+    assert o[1 + 5 + i * len(RELIC_IDS):1 + 5 + (i + 1) * len(RELIC_IDS)].argmax() == RELIC_IDS.index(r) and o[1 + 5 + i * len(RELIC_IDS):1 + 5 + (i + 1) * len(RELIC_IDS)].sum() == 1
+env.step(ANCIENT)  # Precise Scissors: remove 1
+o = env._obs()[base:]; d = 1 + 5 + 3 * len(RELIC_IDS)
+assert env.decision == "deck" and o[d] == 1 and o[d + 1] == 1 and o[d + 2:d + 6].sum() == 0 and o[d + 6] == 1 / 5
+
 # Precise Scissors: a "deck" decision where only removable cards are legal (Greed is Eternal); removing leaves for the path.
 env = fresh()
 env.run.deck.append("GREED")
