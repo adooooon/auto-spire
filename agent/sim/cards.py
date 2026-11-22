@@ -93,7 +93,7 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("NEOWS_FURY", "Neow's Fury", "Attack", 1, "AnyEnemy", rarity="Ancient", damage=10, exhaust=True, special=True,
             generated=False),  # then up to 2 discard cards to hand
     CardDef("BREAK", "Break", "Attack", 1, "AnyEnemy", rarity="Ancient", damage=20, vulnerable=5),
-    CardDef("RELAX", "Relax", "Skill", 3, "Self", rarity="Ancient", block=15, exhaust=True, special=True),
+    CardDef("RELAX", "Relax", "Skill", 3, "Self", rarity="Ancient", block=16, exhaust=True, special=True),
     CardDef("BRIGHTEST_FLAME", "Brightest Flame", "Skill", 0, "Self", rarity="Ancient", draw=2, energy=2, special=True),
     CardDef("CORRUPTION", "Corruption", "Power", 3, "Self", rarity="Ancient", powers=(("CorruptionPower", 1),)),
     CardDef("LUMINESCE", "Luminesce", "Skill", 0, "Self", rarity="Token", energy=2, exhaust=True, retain=True),
@@ -349,7 +349,7 @@ UPGRADES: dict[str, dict] = {
     "STRATAGEM": dict(cost=0),
     "THE_BOMB": {},  # engine: 50 damage instead of 40
     "THE_GAMBIT": dict(block=75), "THINKING_AHEAD": dict(exhaust=False), "THRUMMING_HATCHET": dict(damage=14),
-    "NEOWS_FURY": dict(damage=14), "BREAK": dict(damage=30, vulnerable=7), "RELAX": dict(block=17),
+    "NEOWS_FURY": dict(damage=14), "BREAK": dict(damage=30, vulnerable=7), "RELAX": dict(block=18),
     "BRIGHTEST_FLAME": dict(energy=3, draw=3), "CORRUPTION": dict(cost=2), "LUMINESCE": dict(energy=3),
     "ULTIMATE_DEFEND": dict(block=15), "ULTIMATE_STRIKE": dict(damage=20), "VOLLEY": dict(damage=14),
 }

@@ -77,7 +77,7 @@ INERT_RELICS = frozenset({
     "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX", "DOWSING_ROD", "NEOWS_SACRIFICE",
 })
 # The relics whose effect is in sim/act.py (on obtain, rewards, rest sites, gold, potions), not in a fight. The rest of RELICS
-# are the combat ones; every relic in RELICS must be in one of the two sets.
+# are mostly combat ones; the pre-2c run relics (shop, rest, gold) are in neither set.
 RUN_RELICS = frozenset({
     "GOLDEN_PEARL", "CURSED_PEARL", "NUTRITIOUS_OYSTER", "STONE_HUMIDIFIER", "LEAFY_POULTICE", "NEOWS_TALISMAN", "NEOWS_TORMENT",
     "ARCANE_SCROLL", "LARGE_CAPSULE", "SMALL_CAPSULE", "LAVA_ROCK", "PHIAL_HOLSTER", "LOST_COFFER", "HEFTY_TABLET",
