@@ -3,7 +3,8 @@ rest sites and treasure, and the combat model plays its fights. Nothing is stage
 
 LiveRun fills the fields of sim.act.Run that RunPolicyEnv reads, so the policy sees the same observation
 and mask as in training. Differences from the sim, all because the sim doesn't model them:
-- Neow: the first option offering a modeled relic, else the first safe one. The sim has no Neow.
+- Neow and the Act 2 Ancient: the "ancient" decision when all three relics are ones the sim knows, else the first safe option.
+- A relic's deck prompt (Precise Scissors, Pomander, ...): the "deck" decision, one card at a time. Other grids: the first option.
 - Unmodeled events: the sim treats them as empty rooms. Here: leave if the event lets us, else the first safe option.
 - Prompts the sim doesn't have (an event's card grid): the first option.
 - A potion reward goes in the first open slot; if the policy names a full slot, that slot's potion is dropped first.
@@ -19,13 +20,13 @@ from sb3_contrib import MaskablePPO
 
 from client import AutoSpireClient
 from env import CARD_IDS, STS2CombatEnv, _encode, _ready
-from run_env import (CARD_INDEX, DRINK, EVENT, PATH, PICK, POTION_SKIP, REMOVE, REST, REST_OPTIONS, SHOP, SHOP_COLORLESS_ACTION,
+from run_env import (ANCIENT, ANCIENTS, CARD_INDEX, DRINK, EVENT, PATH, PICK, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_SKIP, REMOVE, REST, REST_KINDLE, REST_OPTIONS, SHOP, SHOP_COLORLESS_ACTION,
                      SHOP_LEAVE, SHOP_POTION, SHOP_RELIC, SHOP_REMOVE, SMITH, RunPolicyEnv, drink_slot, potion_take_slot)
-from sim.act import SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop
+from sim.act import OBTAIN_DECK, SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop
 from sim.events import MODELED_EVENTS
 from sim.map import Node
 from sim.potions import USABLE
-from sim.relics import RELICS
+from sim.relics import INERT_RELICS, RELICS
 
 SAFE_WORDS = ("LEAVE", "SKIP", "IGNORE", "REFUSE", "DECLINE", "WALK", "PASS")
 LAST_ACT = 1  # the Hive: the sim, and so the policies, stop after its boss
@@ -43,6 +44,10 @@ class LiveRun:
         self.node = self.map = self.boss = self.shop = None
         self.potion_drop = self.event = self.bridge_card = None
         self.event_opts, self.rest_opts = [], []
+        self.ancient = None  # the Ancient whose options wait, and the relics they offer
+        self.ancient_opts = []
+        self.deck_prompt = None  # (kind, picks left) of a relic's open deck prompt, and the base ids it offers
+        self.deck_ids = []
 
     def sync(self, state: dict) -> None:
         p = state["player"]
@@ -69,6 +74,9 @@ class LiveRun:
 
     def price(self, raw: int) -> int:
         return raw  # MerchantEntry.Cost already has the discounts in it
+
+    def deck_choices(self) -> list[str]:
+        return self.deck_ids
 
     def rest_options(self) -> list[str]:
         return self.rest_opts  # the rest site's enabled options, as the mod reports them
@@ -196,7 +204,7 @@ class LiveGame:
             elif r["type"] == "PotionReward":
                 self.do_potion(i, r.get("potion"))
             elif r["type"] == "CardReward":
-                self.do_card_reward(i, [_cid(c) for c in r["cards"]])
+                self.act(f"reward {i}")  # its screen asks the run model
             else:
                 print(f"  skipped a {r['type']}")
             return
@@ -222,19 +230,48 @@ class LiveGame:
         print(f"  potion {potion}: taken")
         self.act(f"reward {i}")
 
-    def do_card_reward(self, i: int, offered: list[str]) -> None:
-        self.policy.offered = offered[:3]
-        a = self.ask("pick") - PICK
-        choice = self.policy.offered[a] if a < len(self.policy.offered) else None
-        print(f"  cards {offered}: {choice or 'skip'}")
-        if choice:
-            self.pending_pick = a
-            self.act(f"reward {i}")
+    def do_card_screen(self, d: dict) -> None:
+        """The open card reward: pick, skip, Driftwood's reroll, Pael's Wing's sacrifice, Lasting Candy's 4th card."""
+        offered, alts = [_cid(c) for c in d["cards"]], d["alts"]
+        self.policy.offered, self.policy.rerollable = offered, "REROLL" in alts
+        a = self.ask("pick")
+        n = len(offered)
+
+        def alt(name: str) -> int:
+            return n + next((i for i, x in enumerate(alts) if x.lower() == name.lower()), 0)
+        if a == PICK_REROLL:
+            print(f"  cards {offered}: reroll")
+            cmd = alt("REROLL")
+        elif a == PICK_SACRIFICE:
+            print(f"  cards {offered}: sacrifice")
+            cmd = alt("SACRIFICE")
+        elif a == PICK_4 or a - PICK < min(n, 3):
+            self.pending_pick = 3 if a == PICK_4 else a - PICK
+            print(f"  cards {offered}: {offered[self.pending_pick]}")
+            cmd = self.pending_pick
+        else:
+            print(f"  cards {offered}: skip")
+            cmd = alt("Skip") if "Skip" in alts else 0
+        self.act(f"pick {cmd}")
+
+    def do_ancient(self, d: dict) -> bool:
+        """Neow or an Act 2 Ancient: three relic options. False if the sim doesn't know one of them."""
+        relics = [o.get("relic") for o in d["options"]]
+        if d["id"] not in ANCIENTS or len(relics) != 3 or any(r not in RELICS | INERT_RELICS for r in relics):
+            return False
+        self.run.ancient, self.run.ancient_opts = d["id"], relics
+        a = self.ask("ancient") - ANCIENT
+        self.run.ancient, self.run.ancient_opts = None, []
+        print(f"  {d['id']}: {relics[a]} of {relics}")
+        self.act(f"option {a}")
+        return True
 
     def do_event(self, d: dict) -> None:
         options = d["options"]
         if d["finished"] or not options or any(o["proceed"] for o in options):
             self.act(f"option {next((i for i, o in enumerate(options) if o['proceed']), 0)}")
+        elif self.do_ancient(d):
+            pass
         elif d["id"] in MODELED_EVENTS and len(options) == 2:
             self.run.event, self.run.event_opts = d["id"], _event_opts(d["id"], d["vars"])
             self.run.bridge_card = None
@@ -281,7 +318,10 @@ class LiveGame:
         self.run.rest_opts = d["options"]
         a = self.ask("rest")
         self.run.rest_opts = []
-        print(f"  rest ({self.run.hp}/{self.run.max_hp} HP): " + (f"Smith {CARD_IDS[a - SMITH]}" if a >= SMITH else REST_OPTIONS[a - REST]))
+        print(f"  rest ({self.run.hp}/{self.run.max_hp} HP): " + ("Kindle" if a == REST_KINDLE else f"Smith {CARD_IDS[a - SMITH]}" if a >= SMITH else REST_OPTIONS[a - REST]))
+        if a == REST_KINDLE:
+            self.act("rest KINDLE")
+            return
         if a < SMITH:
             self.act(f"rest {REST_OPTIONS[a - REST]}")
             return
@@ -291,6 +331,16 @@ class LiveGame:
 
     def do_choice(self, choice: dict) -> None:
         options = choice["options"]
+        kind = OBTAIN_DECK.get(choice.get("source"), (None,))[0] if choice["kind"] == "deck" else None
+        base = [o for o in options if o in CARD_INDEX]
+        if kind and base:  # a relic's prompt: the run model picks one card at a time
+            self.run.deck_prompt, self.run.deck_ids = (kind, choice.get("left") or 1), list(dict.fromkeys(base))
+            card = CARD_IDS[self.ask("deck") - REMOVE]
+            self.run.deck_prompt, self.run.deck_ids = None, []
+            i = _removal_index(options, choice.get("upgraded") or [False] * len(options), card)
+            print(f"  {choice['source']} ({kind}): {options[i]}")
+            self.act(f"choose_deck {i}")
+            return
         i = _removal_index(options, choice.get("upgraded") or [False] * len(options), self.pending_remove)
         if self.pending_remove is None:
             print(f"  prompt: took {options[0]} of {len(options)}")
@@ -359,8 +409,8 @@ class LiveGame:
                     return False
             elif screen == "rewards":
                 self.do_rewards(s["rewards"])
-            elif screen == "cardReward":
-                self.act(f"pick {self.pending_pick}")
+            elif screen == "cardReward" and details:
+                self.do_card_screen(details)
             elif screen == "choice":
                 self.do_choice(s["choice"])
             elif screen == "event" and details:

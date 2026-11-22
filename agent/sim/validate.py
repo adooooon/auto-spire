@@ -29,6 +29,7 @@ from env import PLAYER_POWERS, RELIC_POWERS, STS2CombatEnv, _power, _ready, pars
 
 from .cards import CARDS, CHOICE_CARDS, COLORLESS, COMMONS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, DeckCard, upgrade
 from .potions import USABLE
+from .relics import COMBAT_RELICS
 from .engine import (frantic_escape, BRANCHES, CardCopy, ENEMY_PW, HISTORY_FIELDS, INSTANCED, MONSTERS, WRIGGLER_SLOT_OPENERS, SimClient, SimCombat,
                      _Enemy, legal_moves)
 
@@ -48,6 +49,10 @@ RANDOM_PILE_POTIONS = {"SNECKO_OIL", "OROBIC_ACID", "BOTTLED_POTENTIAL", "DISTIL
 # Calamity adds a random Attack, Entropy transforms at random, Stratagem's pick is random in the sim.
 RANDOM_PILE_POWERS = {"AggressionPower", "StampedePower", "CalamityPower", "EntropyPower", "StratagemPower"}
 DRINKABLE = sorted(p for p in USABLE if USABLE[p] != "auto")  # --potions: all but Fairy in a Bottle
+# --relics: the modeled combat relics a fight can start with. Left out: the ones that ask something at the turn start before any
+# card (Toolbox, Gambling Chip, Toasty Mittens; live_check covers them), and ones with an obtain prompt or potion (Biiig Hug,
+# Potion Belt, Petrified Toad).
+RELIC_STAGE = sorted(COMBAT_RELICS - {"TOOLBOX", "GAMBLING_CHIP", "TOASTY_MITTENS", "BIIIG_HUG", "POTION_BELT", "PETRIFIED_TOAD"})
 SPECIAL = sorted(c for c in UPGRADABLE if CARDS[c].special and c not in CHOICE_CARDS)  # --upgraded decks
 
 
@@ -75,12 +80,17 @@ def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, liv
         # /combat lists the draw pile top-first; the sim draws from the end.
         hand=ids(p["hand"]), draw_pile=ids(reversed(p["drawPile"])),
         discard_pile=ids(p["discardPile"]), exhaust_pile=ids(p["exhaustPile"]),
-        rng=random.Random(0), potions=list(c.get("potionSlots") or [None] * 3),
+        rng=random.Random(0), potions=list(c.get("potionSlots") or [None] * 3), relics=set(c.get("simRelics") or ()), gold=p.get("gold", 0),
         # INSTANCED powers come from prev (sim.inst, in HISTORY_FIELDS): /combat lacks their counters.
         # RELIC_POWERS too: Prep Time's Vigor, Thorns.
         pw={x["name"]: x["amount"] for x in p["powers"]
             if (x["name"] in PLAYER_POWERS or x["name"] in dict(RELIC_POWERS)) and x["name"] not in INSTANCED},
     )
+    if prev is None:  # a fight's first step: the live counters of the staged relics (they start at 0 each fight)
+        sim.relic_state = {k: v for k, v in (c.get("relicCounters") or {}).items() if k in ("pen_nib", "happy_flower", "joss_paper", "pendulum",
+                                                                                           "nunchaku", "tuning_fork")}
+    else:
+        sim.relic_state, sim.rt = copy.deepcopy(prev.relic_state), copy.deepcopy(prev.rt)
     for name in HISTORY_FIELDS if prev else ():
         setattr(sim, name, copy.deepcopy(getattr(prev, name)))
     # An INSTANCED power prev lacks or holds different amounts of (a random autoplay played the card): /combat's
@@ -96,6 +106,7 @@ def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, liv
     ctr = c.get("relicCounters") or {}
     if "attacks" in ctr:
         sim.attack_plays, sim.skill_plays = ctr["attacks"], ctr["skills"]
+        sim.attacks_done, sim.skills_done = ctr["attacks"], ctr["skills"]  # the relic hooks' (Kusarigama, Ornamental Fan, ...)
     # Thieving Hopper steals deck cards. ponytail: /combat doesn't mark generated cards, so every card but a status
     # or token counts as the deck's.
     for pile in (sim.hand, sim.draw_pile, sim.discard_pile, sim.exhaust_pile):
@@ -189,7 +200,7 @@ def diff(before: dict, action: str, after: dict, sim: SimCombat, logs, skip: set
     costs = lambda pl: sorted((x["id"], x["upgraded"], x["cost"], x["canPlay"]) for x in pl["hand"])  # noqa: E731
     hand_ids = lambda pl: sorted((x["id"], x["upgraded"]) for x in pl["hand"])  # noqa: E731
     same_hand = hand_ids(s["player"]) == hand_ids(p)  # not after a random draw (which copy, upgraded or not)
-    if same_hand and "piles" not in skip and costs(s["player"]) != costs(p):
+    if same_hand and "piles" not in skip and "SNECKO_EYE" not in sim.relics and costs(s["player"]) != costs(p):
         out.append(f"hand costs: sim={costs(s['player'])} live={costs(p)}")
     for x in p["hand"]:  # card_to_dict's upgraded title, e.g. "Bash+"
         if x["upgraded"] and x["id"] in UPGRADABLE and x["title"] != CARDS[x["id"] + "+"].title:
@@ -324,6 +335,8 @@ def main():
                     help="decks of 4 starter cards + 3 others + 4-8 colorless cards, each upgraded with p=0.5")
     ap.add_argument("--potions", type=int, default=0, help="random potions held at the start of each fight (no Fairy in a "
                     "Bottle: it is never drunk), each drunk by the random policy")
+    ap.add_argument("--relics", type=int, default=0, help="random modeled combat relics each fight starts with (added with `relic`, "
+                    "taken off before the next fight)")
     ap.add_argument("--upgraded", action="store_true",
                     help="decks of 4 starter cards + 6 special cards + 4 others, each upgraded with p=0.5")
     args = ap.parse_args()
@@ -348,6 +361,19 @@ def main():
 
     env = STS2CombatEnv(client=AutoSpireClient(), random_decks=True)
     client = env.client
+    staged: list[str] = []
+    if args.relics:  # each fight's relics go on right before its `fight`, so their start-of-combat hooks run live
+        real_exec = client.exec
+
+        def exec_with_relics(cmd, *a, **kw):
+            if cmd.startswith("fight "):
+                for r in staged:
+                    real_exec(f"relic remove {r}", settle=0.1)
+                staged[:] = random.sample(RELIC_STAGE, args.relics)
+                for r in staged:
+                    real_exec(f"relic {r}", settle=0.3)
+            return real_exec(cmd, *a, **kw)
+        client.exec = exec_with_relics
     steps = mismatched = 0
     played_ids: set[str] = set()
     drunk_ids: set[str] = set()  # staged; potions_used: drunk
@@ -374,7 +400,7 @@ def main():
                 logs = defaultdict(list)  # combatId -> performed moves (summons join mid-fight)
                 snecko = None  # the round Snecko Oil was drunk: hand costs are random for the rest of it
                 sim = prev = None
-                print(f"[{enc} #{fight}] " + ", ".join(f"{e['modelId']}({e['hp']})" for e in c["enemies"]))
+                print(f"[{enc} #{fight}] {sorted(staged)} " + ", ".join(f"{e['modelId']}({e['hp']})" for e in c["enemies"]))
                 while c.get("inCombat"):
                     hand = c["player"]["hand"]
                     playable = [i for i, x in enumerate(hand) if x["canPlay"] and x["id"] in CARDS and x["id"] not in CHOICE_CARDS]  # (no prompts)
@@ -397,6 +423,9 @@ def main():
                     if idx is not None and hand[idx]["type"] == "Attack" and (CARDS[played].draw or played == "PILLAGE") and \
                             any(_power(e, "PersonalHivePower") for e in living):
                         skip |= {"piles"}
+                    # Kusarigama's 6 damage goes to a random enemy after every third Attack.
+                    if "KUSARIGAMA" in (c.get("simRelics") or ()) and len(living) > 1 and idx is not None and hand[idx]["type"] == "Attack":
+                        skip |= {"enemies"}
                     if pslot is not None:
                         skip |= {"piles"} if played in RANDOM_PILE_POTIONS else set()
                         skip |= {"potions"} if played == "ENTROPIC_BREW" else set()
@@ -413,7 +442,7 @@ def main():
                     action = "end" if end else f"play {idx}" if pslot is None else f"potion {pslot} {played}"
                     action += "" if tgt is None else f" @{tgt['modelId']}"
                     prev = sim
-                    sim = load(c, logs, prev, live_costs=snecko == c["round"])
+                    sim = load(c, logs, prev, live_costs=snecko == c["round"] or "SNECKO_EYE" in (c.get("simRelics") or ()))
                     if pslot is not None:
                         potions_used.add(played)
                         snecko = c["round"] if played == "SNECKO_OIL" else snecko

@@ -421,7 +421,7 @@ public static class AutoSpireMod
                 // A real run: map moves, rewards, events, rests, shops, treasure, card prompts.
                 "map" or "close_map" or "reward" or "pick" or "proceed" or "option" or "rest" or "chest" or "chest_relic" or "buy"
                     or "drop_potion" or "choose" or "choose_discard" or "choose_option" or "upgrade_deck"
-                    or "choose_draw" or "choose_generated" or "choose_done" or "choose_skip"
+                    or "choose_draw" or "choose_generated" or "choose_done" or "choose_deck" or "choose_skip"
                     => OnMainThread<object>(() => RunBridge.Exec(verb, parts))!,
                 // Pass through to game's dev console (kill, godmode, draw, energy, gold, etc.)
                 _ => ExecConsole(cmd)

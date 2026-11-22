@@ -15,13 +15,15 @@ from types import SimpleNamespace
 import numpy as np
 
 from env import (CARD_IDS, CHOOSE_DISCARD, CHOOSE_DONE, CHOOSE_DRAW, CHOOSE_GENERATED, CHOOSE_HAND, CHOOSE_SKIP, END_TURN, MAX_ENEMIES,
-                 MAX_HAND, POTION_ACTION, STS2CombatEnv, _ready)
+                 MAX_HAND, POTION_ACTION, STS2CombatEnv, _ready, potion_action)
 from live import LiveGame, _cid, _event_opts
-from run_env import CARD_INDEX, OBS_DIM as RUN_OBS_DIM, PICK, REST, REST_OPTIONS, SHOP_COLORLESS_ACTION, SMITH, drink_action
-from sim.act import COLORLESS_PRICE, SHOP_COLORLESS, SHOP_SLOTS, Run
-from sim.cards import CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, UPGRADABLE
+from run_env import (ANCIENT, CARD_INDEX, OBS_DIM as RUN_OBS_DIM, PICK, PICK_REROLL, REMOVE, REST, REST_KINDLE, REST_OPTIONS,
+                     SHOP_COLORLESS_ACTION, SMITH, POTION_SKIP, drink_action, potion_take_action)
+from sim.act import COLORLESS_PRICE, OBTAIN_DECK, SHOP_COLORLESS, SHOP_SLOTS, Run
+from sim.cards import starter_deck, CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, UPGRADABLE
 from sim.engine import SimClient
 from sim.potions import USABLE
+from sim.relics import ANCIENTS, DARV_SETS, INERT_RELICS, NEOW_CURSE, NEOW_PAIRS, NEOW_PARTNER, NEOW_POSITIVE, RELICS
 from sim.validate import ids, load
 
 
@@ -46,6 +48,13 @@ class Fixed:
         return a, None
 
 
+class FirstLegal(Fixed):
+    """Stands in for a run model trained on an older observation layout (plan 2c grew it; Task 7 retrains): the first legal action."""
+
+    def __init__(self):
+        super().__init__(lambda m: int(np.flatnonzero(m)[0]))
+
+
 def first_pick(mask) -> int:
     """The first modeled card offered; for any other decision (a potion reward) the last legal action, its skip."""
     picks = [k for k in range(PICK, PICK + 3) if mask[k]]
@@ -55,7 +64,10 @@ def first_pick(mask) -> int:
 class Check:
     def __init__(self, game: LiveGame, only: str = ""):
         self.game, self.client = game, game.client
+        if game.run_model.observation_space.shape != (RUN_OBS_DIM,):
+            game.run_model = FirstLegal()
         self.results: list[tuple[str, bool, str]] = []
+        self.staged: list[str] = []  # relics a check added with `relic`; taken off again after it
         self.only = only  # run just the checks whose name holds this, or any of "a|b"
 
     def do(self, cmd: str, settle: float = 0.3) -> dict:
@@ -72,18 +84,25 @@ class Check:
             time.sleep(0.2)
         raise AssertionError(f"timed out waiting for {what}; screen {s.get('screen')}")
 
-    def run(self, name: str, fn) -> None:
+    def run(self, name: str, fn) -> bool:
+        """Run one check if it's selected; whether it ran and passed."""
         if not any(o in name for o in self.only.split("|")):
-            return
+            return False
         try:
             fn()
             self.results.append((name, True, ""))
             print(f"PASS {name}", flush=True)
+            return True
         except Exception as exc:  # noqa: BLE001 - one failed check must not hide the rest
             self.results.append((name, False, repr(exc)))
             print(f"FAIL {name}: {exc!r}", flush=True)
             traceback.print_exc()
             self.close_prompt()
+            return False
+        finally:
+            for r in self.staged:
+                self.client.exec(f"relic remove {r}", settle=0.3)
+            self.staged = []
 
     def close_prompt(self) -> None:
         """Answer a prompt a failed check left open: an unanswered one wedges every fight after it."""
@@ -198,6 +217,12 @@ class Check:
                 g.do_rewards(s["rewards"])
             elif s["screen"] == "choice":
                 g.do_choice(s["choice"])
+            elif s["screen"] == "cardReward" and s.get("details"):  # Glass Eye's offers: take the first modeled card
+                model, g.run_model = g.run_model, Fixed(first_pick)
+                try:
+                    g.do_card_screen(s["details"])
+                finally:
+                    g.run_model = model
             else:
                 time.sleep(0.2)
         raise AssertionError(f"never got back to the map from {s['screen']}")
@@ -610,7 +635,7 @@ class Check:
         g.seen = set()
         sim = Run(random.Random(0))
         sim.deck, sim.relics, sim.relic_state = list(g.run.deck), set(g.run.relics), {}
-        modeled = [o for o in s["details"]["options"] if o in ("HEAL", "SMITH", "LIFT", "DIG")]  # not Byrdonis Egg's HATCH
+        modeled = [o for o in s["details"]["options"] if o in ("HEAL", "SMITH", "LIFT", "DIG", "KINDLE")]  # not Byrdonis Egg's HATCH
         assert modeled == sim.rest_options(), (s["details"]["options"], sim.rest_options())
         a = pick(sim)
         model, g.run_model = g.run_model, Fixed(lambda m: a)
@@ -618,7 +643,7 @@ class Check:
             g.do_rest(s["details"])
         finally:
             g.run_model = model
-        sim.rest("SMITH", CARD_IDS[a - SMITH]) if a >= SMITH else sim.rest(REST_OPTIONS[a - REST])
+        sim.rest("KINDLE") if a == REST_KINDLE else sim.rest("SMITH", CARD_IDS[a - SMITH]) if a >= SMITH else sim.rest(REST_OPTIONS[a - REST])
         self.wait(lambda t: t["screen"] == "rest" and (t.get("details") or {}).get("proceed"), "the option to finish")
         time.sleep(1.0)
         after = self.client.state()
@@ -674,8 +699,8 @@ class Check:
                 g.run.sync(s)
                 if s["screen"] == "rewards":
                     g.do_rewards(s["rewards"])
-                elif s["screen"] == "cardReward":
-                    g.act(f"pick {g.pending_pick}")
+                elif s["screen"] == "cardReward" and s.get("details"):
+                    g.do_card_screen(s["details"])
                 else:
                     time.sleep(0.2)
         finally:
@@ -685,10 +710,268 @@ class Check:
         gained = Counter(map(_cid, self.client.state()["player"]["deck"])) - before
         assert gained == Counter([offered[g.pending_pick]]), (gained, offered)
 
+
+    # --- plan 2c: Neow and the Ancients, relic deck prompts, relic hooks in a fight, Driftwood, Sozu, ten potion slots ----------
+
+    def strip(self) -> None:
+        """Start a plan 2c check from a plain run: only Burning Blood, the starter deck, nothing left on the screen."""
+        for r in self.client.state()["player"]["relics"]:
+            if r["id"] != "BURNING_BLOOD":
+                self.client.exec(f"relic remove {r['id']}", settle=0.2)
+        self.client.set_deck(starter_deck())
+        s = self.client.state()
+        if s["screen"] != "map" or s.get("rewards"):
+            self.do("close_map")
+            self.do("room Shop", settle=0.5)
+            self.wait(lambda s: s["screen"] == "shop", "the shop")
+            self.do("proceed")
+            self.wait(lambda s: s["screen"] == "map", "the map")
+
+    def ancient_pick(self, details: dict, k: int) -> tuple[list[str], str]:
+        """Take Ancient option k through live.py's own path (the "ancient" decision, a Fixed model). (the offered relics, the
+        one taken)."""
+        g = self.game
+        g.run.sync(self.client.state())
+        relics = [o["relic"] for o in details["options"]]
+        assert len(relics) == 3 and all(r in RELICS | INERT_RELICS for r in relics), relics
+        model, g.run_model = g.run_model, Fixed(lambda m: ANCIENT + k)
+        try:
+            assert g.do_ancient(details)
+        finally:
+            g.run_model = model
+        return relics, relics[k]
+
+    def neow(self) -> None:
+        """The run's first screen: Neow's 3 options are the sim's kind (2 positives, the curse last, no partner of the curse),
+        and taking one through the "ancient" decision gives that relic."""
+        s = self.wait(lambda s: s["screen"] == "event" and s.get("details") and s["details"]["id"] == "NEOW" and not s["details"]["finished"],
+                      "Neow")
+        before = {r["id"] for r in s["player"]["relics"]}
+        positives = set(NEOW_POSITIVE) | {r for p in NEOW_PAIRS for r in p}
+        opts = [o["relic"] for o in s["details"]["options"]]
+        assert opts[2] in NEOW_CURSE and opts[0] in positives and opts[1] in positives, opts
+        assert not set(NEOW_PARTNER.get(opts[2], ())) & set(opts), opts
+        _, took = self.ancient_pick(s["details"], 1)
+        self.leave_event()
+        assert took in {r["id"] for r in self.client.state()["player"]["relics"]} - before, took
+
+    def ancient_event(self, ancient: str, pools_ok) -> None:
+        self.strip()
+        s = self.open_event(ancient)
+        g = self.game
+        g.run.sync(s)
+        relics, took = self.ancient_pick(s["details"], 0)
+        self.staged.append(took)
+        pools_ok(relics)
+        self.leave_event()
+        assert took in {r["id"] for r in self.client.state()["player"]["relics"]}, took
+
+    def pael(self) -> None:
+        a = ANCIENTS["PAEL"]
+
+        def ok(r):
+            assert r[0] in a[0] and r[1] in a[1] + ("PAELS_CLAW", "PAELS_TOOTH", "PAELS_GROWTH") and r[2] in a[2] + ("PAELS_LEGION",), r
+        self.ancient_event("PAEL", ok)
+
+    def orobas(self) -> None:
+        a = ANCIENTS["OROBAS"]
+        def ok(r):
+            assert r[0] in a[0] + ("PRISMATIC_GEM", "SEA_GLASS") and r[1] in a[1] and r[2] in ("TOUCH_OF_OROBAS", "ARCHAIC_TOOTH"), r
+        self.ancient_event("OROBAS", ok)
+
+    def darv(self) -> None:
+        act = self.client.state()["actIndex"]
+        allowed = {x for rs, *rest in DARV_SETS if rest[0] is None or (act >= rest[0] if len(rest) > 1 else act == rest[0]) for x in rs} | {"DUSTY_TOME"}
+        def ok(r):
+            assert set(r) <= allowed, (r, act)
+        self.ancient_event("DARV", ok)
+
+    def deck_relic(self, relic: str) -> None:
+        """A relic's deck prompt, answered through live.py's "deck" decision: the same kind and count, the same cards on offer, and
+        the same deck afterwards as the sim's."""
+        g = self.game
+        kind, n = OBTAIN_DECK[relic]
+        self.strip()
+        s = self.client.state()
+        g.run.sync(s)
+        sim = Run(random.Random(0))
+        sim.deck, sim.relics = list(g.run.deck), set()
+        sim.deck_prompt = None
+        assert sim._open_deck((kind, n)), (kind, sim.deck)
+        self.staged.append(relic)
+        self.do(f"relic {relic}", settle=1.0)
+        s = self.wait(lambda s: s["screen"] == "choice", f"{relic}'s prompt")
+        c = s["choice"]
+        assert (c["kind"], c["source"]) == ("deck", relic), c
+        assert set(c["options"]) == set(sim.deck_choices()), (sorted(set(c["options"])), sim.deck_choices())
+        model, g.run_model = g.run_model, Fixed(lambda m: int(np.flatnonzero(m[REMOVE:REMOVE + len(CARD_IDS)])[0]) + REMOVE)
+        asked = 0
+        try:
+            while True:
+                s = self.client.state()
+                if s["screen"] != "choice":
+                    break
+                g.run.sync(s)
+                c = s["choice"]
+                if sim.deck_prompt is not None:
+                    assert sorted(set(c["options"])) == sorted(sim.deck_choices()), (c["options"], sim.deck_choices())
+                    assert c.get("left", 1) == sim.deck_prompt[1], (c, sim.deck_prompt)
+                    first = min((x for x in sim.deck_choices() if x in c["options"] and x in CARD_INDEX), key=CARD_INDEX.get)  # the mask's first
+                    sim.deck_pick(first)
+                g.do_choice(c)
+                asked += 1
+                assert asked <= n + 1, "the prompt never closed"
+        finally:
+            g.run_model = model
+        assert sim.deck_prompt is None and asked == n, (asked, n, sim.deck_prompt)
+        time.sleep(0.5)
+        g.run.sync(self.client.state())
+        if kind == "transform":  # the new card is random
+            assert len(g.run.deck) == len(sim.deck), (g.run.deck, sim.deck)
+        else:
+            assert Counter(g.run.deck) == Counter(sim.deck), (sorted(g.run.deck), sorted(sim.deck))
+
+    def relic_fight(self, *relics: str) -> tuple:
+        self.strip()
+        self.client.set_deck(["STRIKE_IRONCLAD"] * 6 + ["DEFEND_IRONCLAD"] * 6)
+        for r in relics:
+            self.staged.append(r)
+            self.do(f"relic {r}", settle=0.5)
+        self.do("fight NIBBITS_WEAK", settle=0.5)
+        combat = self.client.wait_for(lambda c: _ready(c) or c.get("choice"), timeout=30.0)
+        env = self.game.fight
+        env._combat, env._steps = combat, 0
+        return env, combat
+
+    def snecko_eye(self) -> None:
+        env, c = self.relic_fight("SNECKO_EYE")
+        hand = c["player"]["hand"]
+        assert len(hand) == 7 and all(0 <= x["cost"] <= 3 for x in hand), [(x["id"], x["cost"]) for x in hand]  # ConfusedPower: +2 cards
+        self.finish_fight()
+
+    def runic_pyramid(self) -> None:
+        env, c = self.relic_fight("RUNIC_PYRAMID")
+        kept = len(c["player"]["hand"])
+        self.client.end_turn()
+        c = self.client.wait_for(lambda c: _ready(c) and c["round"] == 2, timeout=30.0)
+        time.sleep(1.5)
+        c = self.client.combat()
+        size = len(c["player"]["hand"])
+        assert size == min(10, kept + 5), (kept, size, len(c["player"]["drawPile"]))  # nothing discarded at end of turn
+        self.finish_fight()
+
+    def toasty_mittens(self) -> None:
+        env, c = self.relic_fight("TOASTY_MITTENS")
+        ch = c.get("choice")
+        assert ch and (ch["kind"], ch["source"]) == ("hand", "TOASTY_MITTENS"), ch
+        hand = pile(c["player"], "hand")
+        mask = env.action_masks()
+        assert all(mask[CHOOSE_HAND + k] for k in range(len(hand))) and not mask[END_TURN], "every hand card is offered"
+        env.step(CHOOSE_HAND + 1)
+        p = env._combat["player"]
+        assert pile(p, "exhaustPile") == [hand[1]] and len(pile(p, "hand")) == len(hand) - 1 and power(p, "StrengthPower") == 1, p
+        self.finish_fight()
+
+    def seal_of_gold(self) -> None:
+        self.do("gold 5")  # at least 3 (the console only adds)
+        before = self.client.state()["player"]["gold"]
+        env, c = self.relic_fight("SEAL_OF_GOLD")
+        assert c["player"]["energy"] == 4, c["player"]["energy"]
+        g = self.client.state()["player"]["gold"]
+        assert g == before - 3, ("3 gold per energy", before, g)
+        self.finish_fight()
+
+    def paels_tears(self) -> None:
+        env, c = self.relic_fight("PAELS_TEARS")
+        assert c["player"]["energy"] == 3
+        self.client.end_turn()  # energy left: +2 next turn
+        c = self.client.wait_for(lambda c: _ready(c) and c["round"] == 2, timeout=30.0)
+        assert c["player"]["energy"] == 5, c["player"]["energy"]
+        self.finish_fight()
+
+    def driftwood(self) -> None:
+        g = self.game
+        self.strip()
+        self.staged.append("DRIFTWOOD")
+        self.do("relic DRIFTWOOD", settle=0.5)
+        self.do("fight NIBBITS_WEAK", settle=0.5)
+        self.client.wait_for(_ready, timeout=30.0)
+        self.finish_fight()
+        g.seen = set()
+        s = self.wait(lambda s: s["screen"] == "rewards", "the rewards")
+        g.run.sync(s)
+        i = next(i for i, r in enumerate(s["rewards"]) if r["type"] == "CardReward")
+        self.do(f"reward {i}", settle=0.5)
+        s = self.wait(lambda s: s["screen"] == "cardReward" and s.get("details"), "the card reward")
+        first = [c["id"] for c in s["details"]["cards"]]
+        assert "REROLL" in s["details"]["alts"], s["details"]
+        model, g.run_model = g.run_model, Fixed(lambda m: PICK_REROLL)
+        try:
+            g.do_card_screen(s["details"])
+        finally:
+            g.run_model = model
+        s = self.wait(lambda s: s["screen"] == "cardReward" and s.get("details") and [c["id"] for c in s["details"]["cards"]] != first,
+                      "the rerolled cards")
+        assert "REROLL" not in s["details"]["alts"] and len(s["details"]["cards"]) == len(first), s["details"]  # once
+        model, g.run_model = g.run_model, Fixed(first_pick)
+        try:
+            g.run.sync(s)
+            g.do_card_screen(s["details"])
+        finally:
+            g.run_model = model
+        self.leave_event()
+
+    def kindle(self) -> None:
+        self.strip()
+        self.staged.append("PUMPKIN_CANDLE")
+        _, _, sim = self.rest_site(lambda sim: REST_KINDLE, relics=("PUMPKIN_CANDLE",))
+        self.do("fight NIBBITS_WEAK", settle=0.5)
+        c = self.client.wait_for(_ready, timeout=30.0)
+        assert c["player"]["energy"] == 4 and sim.relic_state["kindle"] == 5, (c["player"]["energy"], sim.relic_state)  # +1 while it lasts
+        self.finish_fight()
+
+    def ten_slots(self) -> None:
+        self.strip()
+        self.clear_potions()
+        for r in ("POTION_BELT", "PHIAL_HOLSTER", "ALCHEMICAL_COFFER"):  # 3 + 2 + 1 + 4
+            self.staged.append(r)
+            self.do(f"relic {r}", settle=1.0)
+        s = self.client.state()
+        assert len(s["potionSlots"]) == 10, s["potionSlots"]
+        self.clear_potions()
+        for i in range(6):
+            self.do("potion BLOCK_POTION", settle=0.5)
+        s = self.client.state()
+        assert s["potionSlots"][5] == "BLOCK_POTION", s["potionSlots"]
+        env, c = self.relic_fight()
+        assert c["potionSlots"][5] == "BLOCK_POTION" and env.action_masks()[potion_action(5, 0)], "slot 5 is drinkable"
+        env.step(potion_action(5, 0))
+        c = env._combat
+        assert c["potionSlots"][5] is None and c["player"]["block"] == 12, (c["potionSlots"], c["player"]["block"])
+        self.finish_fight()
+
+    def sozu(self) -> None:
+        self.strip()
+        self.staged.append("SOZU")
+        self.do("relic SOZU", settle=0.5)
+        self.clear_potions()
+        self.do("potion BLOCK_POTION", settle=0.5)
+        s = self.client.state()
+        assert not any(s["potionSlots"]), s["potionSlots"]  # Sozu.ShouldProcurePotion
+        g = self.game
+        g.run.sync(s)
+        g.run.potion_drop = "BLOCK_POTION"
+        g.policy.decision = "potion"
+        mask = g.policy.action_masks()
+        g.run.potion_drop = None
+        assert mask[POTION_SKIP] and not any(mask[potion_take_action(i)] for i in range(len(s["potionSlots"]))), "every take is masked"
+
     # ------------------------------------------------------------------------------------------------------
 
     def all(self) -> int:
         self.client.full_restart()
+        if self.run("Neow: 3 options, the ancient decision", self.neow):
+            self.client.full_restart()  # a clean deck and relics for the checks below
         self.run("Burning Pact prompt", self.burning_pact)
         self.run("Brand prompt", self.brand)
         self.run("Headbutt prompt", self.headbutt)
@@ -743,6 +1026,21 @@ class Check:
         self.run("Entropic Brew in a fight: 2 open slots", self.entropic_brew_fight)
         self.run("Fruit Juice on the map", self.fruit_juice_map)
         self.run("Entropic Brew on the map", self.entropic_brew_map)
+        self.run("Ancient: Pael's options", self.pael)
+        self.run("Ancient: Orobas's options", self.orobas)
+        self.run("Ancient: Darv's options", self.darv)
+        for relic in OBTAIN_DECK:
+            if relic in ("PRECISE_SCISSORS", "POMANDER", "NEW_LEAF", "DOLLYS_MIRROR", "PAELS_TOOTH"):
+                self.run(f"deck prompt: {relic} ({OBTAIN_DECK[relic][0]})", lambda relic=relic: self.deck_relic(relic))
+        self.run("Snecko Eye: 7 cards, costs 0-3", self.snecko_eye)
+        self.run("Runic Pyramid keeps the hand", self.runic_pyramid)
+        self.run("Toasty Mittens: exhaust a hand card", self.toasty_mittens)
+        self.run("Seal of Gold: 3 gold for 1 energy", self.seal_of_gold)
+        self.run("Pael's Tears: energy left over", self.paels_tears)
+        self.run("Pumpkin Candle: Kindle", self.kindle)
+        self.run("Driftwood: reroll once", self.driftwood)
+        self.run("potion slot 5", self.ten_slots)
+        self.run("Sozu: no potions", self.sozu)
         failed = [r for r in self.results if not r[1]]
         print(f"{len(self.results) - len(failed)}/{len(self.results)} passed")
         for name, _, why in failed:

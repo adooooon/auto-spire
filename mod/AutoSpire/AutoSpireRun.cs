@@ -17,6 +17,7 @@ using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Powers;
+using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
@@ -37,11 +38,13 @@ namespace AutoSpire;
 /// game's own test hook: CardSelectCmd skips its selection screens when a selector is set.
 internal sealed class AgentSelector : MegaCrit.Sts2.Core.TestSupport.ICardSelector
 {
-    internal sealed record Pending(List<CardModel> Options, int Min, int Max, TaskCompletionSource<IEnumerable<CardModel>> Done)
+    internal sealed record Pending(List<CardModel> Options, int Min, int Max, TaskCompletionSource<IEnumerable<CardModel>> Done, string? Source = null)
     {
+        // Out of combat, a relic's own deck prompt (Precise Scissors, Pomander, New Leaf, Dolly's Mirror, Pael's Tooth...): its
+        // relic id, read off the stack. Answered one card at a time like Purity, so the sim's picks line up.
         // Purity's FromHand (0 to Cards): answered one card at a time, as in the sim. Picks so far are held out of
         // /combat's hand, as the sim's are; choose_done (or the last pick) ends it.
-        internal bool Multi => Max > 1 && Min < Max;
+        internal bool Multi => Max > 1 && (Min < Max || Source != null);
         internal readonly List<CardModel> Picked = new();
     }
 
@@ -67,9 +70,21 @@ internal sealed class AgentSelector : MegaCrit.Sts2.Core.TestSupport.ICardSelect
             Next = null;
             return Task.FromResult<IEnumerable<CardModel>>(new[] { next });
         }
-        var pending = new Pending(list, minSelect, maxSelect, new TaskCompletionSource<IEnumerable<CardModel>>());
+        var pending = new Pending(list, minSelect, maxSelect, new TaskCompletionSource<IEnumerable<CardModel>>(), RelicOnStack());
         Current = pending;
         return pending.Done.Task;
+    }
+
+    // The relic whose async method is asking (its AfterObtained runs synchronously up to the prompt). The game's ids are the
+    // class names in upper snake case.
+    private static string? RelicOnStack()
+    {
+        if (CombatManager.Instance.IsInProgress) return null;
+        foreach (var frame in new System.Diagnostics.StackTrace().GetFrames())
+            for (var t = frame.GetMethod()?.DeclaringType; t != null; t = t.DeclaringType)
+                if (t != typeof(RelicModel) && typeof(RelicModel).IsAssignableFrom(t))
+                    return System.Text.RegularExpressions.Regex.Replace(t.Name, "(?<!^)([A-Z])", "_$1").ToUpperInvariant();
+        return null;
     }
 
     // Never reached: CardReward only asks this when it has no selection screen, and the local player always does.
@@ -120,6 +135,7 @@ internal static class RunBridge
         },
         "shop" => ShopState(rs),
         "treasure" => TreasureState(),
+        "cardReward" => CardRewardState(),
         _ => null,
     };
 
@@ -162,6 +178,20 @@ internal static class RunBridge
                 relic = o.Relic?.Id.Entry,
                 kills = o.WillKillPlayer?.Invoke(LocalContext.GetMe(rs)!) ?? false,
             }).ToList(),
+        };
+    }
+
+    // The open card reward: its cards, then the extra buttons (Skip, REROLL, SACRIFICE); `pick <n>` takes card n, or button
+    // n - cards.Count.
+    private static object? CardRewardState()
+    {
+        if (NOverlayStack.Instance?.Peek() is not NCardRewardSelectionScreen screen) return null;
+        var cards = Field<IReadOnlyList<CardCreationResult>>(screen, "_options");
+        var alts = Field<IReadOnlyList<CardRewardAlternative>>(screen, "_extraOptions");
+        return new
+        {
+            cards = cards?.Select(c => new { id = c.Card.Id.Entry, upgraded = c.Card.IsUpgraded }).ToList(),
+            alts = alts?.Select(a => a.OptionId).ToList(),
         };
     }
 
@@ -219,15 +249,17 @@ internal static class RunBridge
             && RunManager.Instance.ActionExecutor.CurrentlyRunningAction is UsePotionAction) source = potion.Id.Entry;
         // No card play in progress: a turn-start prompt, and Entropy is the only modeled one.
         else if (kind == "hand" && !playing && player.Creature.Powers.Any(p => p is EntropyPower)) source = "ENTROPY";
+        // Toasty Mittens' turn-start exhaust (AfterPlayerTurnStart) is the only other turn-start hand prompt, after Entropy's.
+        else if (kind == "hand" && !playing && player.Relics.Any(r => r is ToastyMittens)) source = "TOASTY_MITTENS";
         // ponytail: Armaments is the only modeled card asking FromHandForUpgrade; a Harmony tag on it if more do.
         else if (kind == "hand" && playing && source == "ARMAMENTS") kind = "upgrade";
         var hand = kind.StartsWith("hand") ? CombatHand(player) : null;
         return new
         {
             kind,
-            source,
-            options = pending.Options.Select(c => c.Id.Entry).ToList(),
-            upgraded = pending.Options.Select(c => c.IsUpgraded).ToList(),  // per option: ids stay base ids for choose_discard
+            source = pending.Source ?? source,
+            options = Offered(pending).Select(c => c.Id.Entry).ToList(),
+            upgraded = Offered(pending).Select(c => c.IsUpgraded).ToList(),  // per option: ids stay base ids for choose_discard
             // hand_multi: picks left, as the sim's. Gambler's Brew and Ashwater allow 999999999, which the sim reads as the
             // hand they were asked with (a hand never holds more than 10).
             left = pending.Multi ? (pending.Max > 10 ? pending.Options.Count : pending.Max) - pending.Picked.Count : (int?)null,
@@ -235,6 +267,10 @@ internal static class RunBridge
             slots = hand?.Select((c, i) => (c, i)).Where(x => pending.Options.Contains(x.c)).Select(x => x.i).ToList(),
         };
     }
+
+    // A relic's deck prompt hides the cards already picked (the sim's deck_choices leaves them out too).
+    private static IEnumerable<CardModel> Offered(AgentSelector.Pending p) =>
+        p.Source != null ? p.Options.Except(p.Picked) : p.Options;
 
     // The potion `potion <slot>` drank, until its OnUse finishes (ExecutionFinished); HasBeenRemovedFromState is set
     // once its use starts, so a queued or cancelled one is never a source. Choice() also needs its action running.
@@ -360,6 +396,14 @@ internal static class RunBridge
             case "choose_generated":
                 Resolve(AgentSelector.Current!.Options[Arg(1)]);
                 break;
+            case "choose_deck": // a relic's deck prompt: Choice's option index, one pick at a time; ends at its max or when none are left
+            {
+                var pending = AgentSelector.Current ?? throw new InvalidOperationException("no_prompt");
+                var left = Offered(pending).ToList();
+                pending.Picked.Add(left[Arg(1)]);
+                if (pending.Picked.Count >= pending.Max || left.Count == 1) Finish(pending.Picked);
+                break;
+            }
             case "choose_done": // ends a multi-pick with the picks so far
             {
                 var pending = AgentSelector.Current ?? throw new InvalidOperationException("no_prompt");
