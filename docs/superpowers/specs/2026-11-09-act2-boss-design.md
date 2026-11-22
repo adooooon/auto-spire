@@ -278,7 +278,9 @@ Same eval as before (`run.py --model models/ppo_sts2_sim_boss_g4.zip --maps gene
 | Part 2c: boss_g4 pair | 93.4% | 18.4% | 13.1 | 377 | 7.46 | 5.66 | 26 / 101 / 44 / 230 |
 
 - **Act 1 rule met.** 93.4% is above the 89.8% floor (0.4 points under 2b's 93.8%, inside noise). The part 2c row also has 3 Act 1 elite and 4 Act 1 monster deaths.
-- Act 2 clear rose from 7.8% to 18.4%. The run model is untrained on the Ancient decision, so its zero logits take option 0 at every Ancient (Neow's option 0 across seeds 0-499 was spread over 19 relics; Winged Boots, inert, was the most common at 52). Runs now hold 5.66 relics against 3.31, and the extra ones are free Neow and Act 2 Ancient relics, which the game gives too. No single relic accounts for the rise (Paels Flesh, held at 109 boss fights, won 40% against 30% overall). The retrain will show how much of it holds.
+- Act 2 clear rose from 7.8% to 18.4%. The run model is untrained on the Ancient decision, so its zero logits take option 0 at every Ancient (Neow's option 0 across seeds 0-499: Winged Boots 52 (inert), Scroll Boxes 34, Kaleidoscope 34, Arcane Scroll 33, Fishing Rod 32, Neow's Torment 32, Golden Pearl 32, Phial Holster 30, Lost Coffer 27, Precise Scissors 25, Lead Paperweight 25, Booming Conch 24, New Leaf 24, Pomander 21, Stone Humidifier 19, Small Capsule 18, Lava Rock 14, Nutritious Oyster 13, Neow's Talisman 11). Runs now hold 5.66 relics against 3.31, and the extra ones are free Neow and Act 2 Ancient relics, which the game gives too. No single relic accounts for the rise (Paels Flesh, held at 109 boss fights, won 40% against 30% overall). The retrain will show how much of it holds.
+
+- **Patch scope.** Relics, Neow and the Ancients follow the game's 2026-11-20 patch, but cards and monsters are not re-synced (they come from the pre-patch decompile of 2026-09-15), so the sim lags the live game there.
 
 Boss analysis (`boss_report.py` on the grown pair, 1,500 runs, 917 boss fights in `~/projects/sts2-rl-bot/auto-spire/.superpowers/queue/boss_analysis_g4.jsonl`, exit 0):
 
