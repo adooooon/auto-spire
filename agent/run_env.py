@@ -17,7 +17,7 @@ from env import CARD_IDS, NEW_CARDS, OLD_POTION_IDS, OLD_RELIC_IDS, STS2CombatEn
 from grow import insert_map
 from picker import play_fight
 from sim.act import ALL_BOSSES, SHOP_POTIONS, SHOP_RELICS, SHOP_COLORLESS, SHOP_SLOTS, Run
-from sim.cards import CARDS, CHOICE_CARDS, NOT_BUYABLE, UPGRADABLE, base_id, is_upgraded
+from sim.cards import CARDS, CHOICE_CARDS, ETERNAL, NOT_BUYABLE, UPGRADABLE, base_id, is_upgraded
 from sim.engine import SimClient
 from sim.events import EVENT_OPTIONS, MODELED_EVENTS
 from sim.map import BOSS_ROW, COLS, ROOM_TYPES
@@ -377,7 +377,7 @@ class RunPolicyEnv(gym.Env):
                 for c in set(run.deck) & UPGRADABLE:  # base ids with an un-upgraded copy
                     m[SMITH + CARD_INDEX[c]] = True
         else:
-            for c in set(run.deck):  # no cancel: shop -> remove -> cancel would let a deterministic policy loop
+            for c in {base_id(c) for c in run.deck} - ETERNAL:  # Eternal curses can't be removed; no cancel: shop -> remove -> cancel would let a deterministic policy loop
                 m[REMOVE + CARD_INDEX[base_id(c)]] = True
         return m
 

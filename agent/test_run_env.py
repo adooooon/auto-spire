@@ -1085,7 +1085,7 @@ def choose_relic(env, relic):
 # A run opens on Neow: exactly 3 legal actions, the same ones across two envs with one seed; one observation size in both envs.
 env = fresh(3)
 assert env.decision == "ancient" and np.flatnonzero(env.action_masks()).tolist() == [ANCIENT, ANCIENT + 1, ANCIENT + 2]
-assert env._obs().shape == (OBS_DIM,) and env._obs()[len(HEAD_DECISIONS) + 5 + len(CARD_INDEX) + 0] == env._obs()[len(HEAD_DECISIONS) + 5 + len(CARD_INDEX)]
+assert env._obs().shape == (OBS_DIM,) and env._obs()[-ANCIENT_OBS] == 1 and env._obs()[-ANCIENT_OBS + 1] == 1  # the ancient flag and NEOW
 assert fresh(3).run.ancient_opts == env.run.ancient_opts
 cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=0), heal=False)
 assert cenv.reset(seed=0)[0].shape == (COMBAT_OBS,) == cenv.observation_space.shape and cenv.action_masks().shape == (COMBAT_ACTIONS,)
@@ -1138,7 +1138,9 @@ assert not env.action_masks()[PICK_REROLL] and not env.action_masks()[PICK_SACRI
 # Lasting Candy's 4th card is pickable.
 env = fresh()
 env.decision, env.offered = "pick", ["HEADBUTT", "ARMAMENTS", "BRAND", "INFLAME"]
-assert env.action_masks()[PICK_4] and env.action_masks()[PICK + 2] and np.flatnonzero(env._obs()[-ANCIENT_OBS:])[-1] >= 0
+assert env.action_masks()[PICK_4] and env.action_masks()[PICK + 2] 
+FOURTH = -ANCIENT_OBS + 1 + 5 + 3 * len(RELIC_IDS) + 1 + 5 + 1
+assert env._obs()[FOURTH + CARD_INDEX["INFLAME"]] == 1 and env._obs()[FOURTH:FOURTH + len(CARD_INDEX) + 1].sum() == 1
 env.step(PICK_4)
 assert env.run.deck[-1] == "INFLAME" and env.decision == "path"
 
@@ -1213,4 +1215,12 @@ for seed in range(200):
         assert obs.shape == (OBS_DIM,)
     stuck += trunc
 assert stuck == 0, stuck
+# Shop removal never offers an Eternal curse (Run.remove asserts on it).
+env = fresh()
+env.run.deck.append("GREED")
+env.decision, env.run.gold = "remove", 500
+env.run.shop = Shop(["NOT_A_CARD"] * 5, [50] * 5, 75)
+m = env.action_masks()
+assert not m[REMOVE + CARD_INDEX["GREED"]] and m[REMOVE + CARD_INDEX["STRIKE_IRONCLAD"]]
+env.step(REMOVE + CARD_INDEX["STRIKE_IRONCLAD"])
 print("relic run env checks ok")
