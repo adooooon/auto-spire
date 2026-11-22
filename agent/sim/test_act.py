@@ -168,6 +168,8 @@ r1, r2 = random.Random(9), random.Random(9)
 run.rng = r1
 run.drink(1)
 assert run.potions == [random_potion(r2, in_combat=False), random_potion(r2, in_combat=False), "FIRE_POTION"]  # first open slot first
+run.potions = ["ENTROPIC_BREW", None, None]; run.relics.add("SOZU")  # TryToProcure is refused: the drink just empties the slot
+run.drink(0); assert run.potions == [None] * 3; run.relics.discard("SOZU")
 run.potions = ["ENTROPIC_BREW"] + [None] * 4  # Potion Belt's slots count; stops when full, never over
 run.drink(0)
 assert len(run.potions) == 5 and None not in run.potions
@@ -954,6 +956,10 @@ def test_card_offers():
     r = got("GLASS_EYE"); assert [k for k, _ in r.pending] == ["cards"] * 5
     assert [{CARDS[c].rarity for c in o} for _, o in r.pending] == [{"Common"}, {"Common"}, {"Uncommon"}, {"Uncommon"}, {"Rare"}]
     assert all(len(o) == 3 and len(set(o)) == 3 for _, o in r.pending)
+    # GlassEye uses ForNonCombatWithUniformOdds (NoUpgradeRoll): never an upgraded card, in any seed or act.
+    for seed in range(30):
+        r = fresh(seed=seed); r.act = 2; r.obtain("GLASS_EYE", "test")
+        assert not any(is_upgraded(c) for _, o in r.pending for c in o), seed
     r = got("SCROLL_BOXES"); assert r.pending == [("bundle", None)]
     b = r.bundle(); assert len(b) == 3 and len(set(b)) == 3 and r.deck[10:] == b
     assert [CARDS[c].rarity for c in b] == ["Common", "Common", "Uncommon"]

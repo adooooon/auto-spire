@@ -924,7 +924,7 @@ class Run:
         elif relic == "LOST_COFFER":
             self.pending += [("cards", self.offer(base=True)), ("potion", roll_potions(rng)[0])]
         elif relic == "GLASS_EYE":
-            self.pending += [("cards", self.offer(rarity=r)) for r in GLASS_EYE]
+            self.pending += [("cards", self.offer(rarity=r, roll_up=False)) for r in GLASS_EYE]
         elif relic == "SCROLL_BOXES":
             self.pending.append(("bundle", None))
         elif relic == "LARGE_CAPSULE":
