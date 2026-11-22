@@ -4,6 +4,12 @@ Ids are the game's ModelId entries (UPPER_SNAKE of the class name). Effects live
 (hook points in fight / _start_player_turn / end_turn ...). Unmodeled relics stay in the pool,
 use up their reward and stock shops, but do nothing and can't be bought.
 """
+from __future__ import annotations
+
+import random
+
+from .cards import CARDS, ETERNAL, base_id
+
 RELIC_POOL = {
     "COMMON": ("AMETHYST_AUBERGINE", "ANCHOR", "BAG_OF_MARBLES", "BAG_OF_PREPARATION", "BLOOD_VIAL", "BOOK_OF_FIVE_RINGS",
                "BRONZE_SCALES", "CENTENNIAL_PUZZLE", "FESTIVE_POPPER", "GORGET", "HAPPY_FLOWER", "JUZU_BRACELET", "LANTERN",
@@ -103,3 +109,40 @@ IRONCLAD_RELICS = frozenset({"BRIMSTONE", "CHARONS_ASHES", "DEMON_TONGUE", "PAPE
 
 def relic_rarity(relic: str) -> str:
     return next(r for r, ids in RELIC_POOL.items() if relic in ids)
+
+
+def neow_options(rng: random.Random, run) -> list[str]:
+    """Neow.GenerateInitialOptions: the curse (NextItem), then the positives minus its partner plus one of each NextBool pair
+    (the first pair skipped under Large Capsule), UnstableShuffle, take 2, the curse last. All of these are allowed in single player."""
+    curse = rng.choice(NEOW_CURSE)
+    positives = [r for r in NEOW_POSITIVE if r != NEOW_PARTNER.get(curse)]
+    for k, pair in enumerate(NEOW_PAIRS):
+        if k or curse != "LARGE_CAPSULE":
+            positives.append(pair[rng.random() >= 0.5])
+    rng.shuffle(positives)
+    return positives[:2] + [curse]
+
+
+def ancient_options(ancient: str, rng: random.Random, run) -> list[str]:
+    """The 3 relics an Ancient offers, in the source's rng order (GenerateInitialOptions). run supplies the deck, relics and act."""
+    deck = [base_id(c) for c in run.deck]
+    if ancient == "NEOW":
+        return neow_options(rng, run)
+    if ancient == "OROBAS":
+        rng.choice(range(4))  # the other character Sea Glass takes its cards from (not modeled)
+        pool1 = ANCIENTS[ancient][0] + (("PRISMATIC_GEM",) if rng.random() < 1 / 3 else ("SEA_GLASS",))
+        pool3 = ("TOUCH_OF_OROBAS",) + ("ARCHAIC_TOOTH",) * ("BASH" in deck)  # Burning Blood is a Starter relic
+        return [rng.choice(pool1), rng.choice(ANCIENTS[ancient][1]), rng.choice(pool3)]
+    if ancient == "PAEL":
+        pool2 = ["PAELS_WING"] + ["PAELS_CLAW"] * (sum(CARDS[c].defend for c in deck) >= 3) + ["PAELS_TOOTH"] * (
+            sum(c not in ETERNAL for c in deck) >= 5)
+        pet = "PAELS_LEGION" in run.relics  # the only event pet
+        return [rng.choice(ANCIENTS[ancient][0]), rng.choice(pool2 + pool2 + ["PAELS_GROWTH"]),
+                rng.choice(ANCIENTS[ancient][2] + ("PAELS_LEGION",) * (not pet))]
+    if ancient == "TEZCATARA":
+        pool1 = ANCIENTS[ancient][0] + ("NUTRITIOUS_SOUP",) * ("STRIKE_IRONCLAD" in deck)
+        return [rng.choice(pool1), rng.choice(ANCIENTS[ancient][1]), rng.choice(ANCIENTS[ancient][2])]
+    assert ancient == "DARV", ancient
+    relics = [rng.choice(rs) for rs, act in DARV_SETS if act in (None, run.act)]
+    rng.shuffle(relics)
+    return relics[:2] + ["DUSTY_TOME"] if rng.random() < 0.5 else relics[:3]

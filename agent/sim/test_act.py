@@ -1027,8 +1027,154 @@ def test_touch_of_orobas():
     r = fresh("TOUCH_OF_OROBAS"); r.hp = 10; r.win("Monster"); assert r.hp == 22
 
 
+import hashlib
+import zlib
+
+from .relics import ANCIENTS, NEOW_CURSE, NEOW_PARTNER, ancient_options, neow_options
+
+# the Act 1 map + encounter queue of seeds 0-9 as recorded by running 3f3d51b
+SEED_SIGS = ['030a04d0b12b', '93d7b8c28806', '3566211be227', '38405b848446', '16106271fd76', '4c2fd15837d3', '64e2e2506da1',
+             '29b06f2b9f15', '37c1b78218fb', 'd8c90a04d102']
+
+
+def test_neow_options():
+    for seed in range(100):
+        r = Run(random.Random(seed)); state = r.rng.getstate()
+        o = neow_options(random.Random(seed), r)
+        assert len(set(o)) == 3 and o[2] in NEOW_CURSE and "MASSIVE_SCROLL" not in o and r.ancient_opts == neow_options(
+            r._ancient_rng("NEOW"), r)
+        assert NEOW_PARTNER.get(o[2]) not in o and not any(c in o[:2] for c in NEOW_CURSE)
+        assert r.rng.getstate() == state
+        assert Run(random.Random(seed)).ancient_opts == r.ancient_opts  # same seed, same options
+    # Lava Rock / Small Capsule are in the pool unless the curse is Large Capsule: over many rngs, never offered with it
+    seen = Counter()
+    for k in range(3000):
+        o = neow_options(random.Random(k), fresh())
+        seen[o[2]] += 1
+        if o[2] == "LARGE_CAPSULE":
+            assert "LAVA_ROCK" not in o and "SMALL_CAPSULE" not in o
+        else:
+            seen["lava/small"] += "LAVA_ROCK" in o or "SMALL_CAPSULE" in o
+    assert len(seen) == 9 and seen["lava/small"] > 100
+
+
+def test_seeds_unchanged():
+    for seed in range(10):
+        r = Run(random.Random(seed))
+        m = sorted((n.row, n.col, n.type, tuple(c.col for c in n.children)) for n in r.map.grid.values())
+        assert hashlib.md5(repr((m, r.normals, r.elites, r.boss)).encode()).hexdigest()[:12] == SEED_SIGS[seed], seed
+
+
+def test_act2_ancient_odds():
+    n = Counter()
+    for seed in range(10000):
+        r = Run(random.Random(seed)); r.next_act(); n[r.ancient] += 1
+        assert len(r.ancient_opts) == 3 and r.ancient_opts == ancient_options(r.ancient, r._ancient_rng(r.ancient), r)
+    assert abs(n["DARV"] / 100 - 12.5) < 1.5, n
+    for a in ("OROBAS", "PAEL", "TEZCATARA"):
+        assert abs(n[a] / 100 - 29.17) < 2, n
+
+
+def opts(ancient, run, k=300):
+    """The union of the options over k rngs."""
+    return set(o for s in range(k) for o in ancient_options(ancient, random.Random(s), run))
+
+
+def test_ancient_deck_options():
+    r = fresh(); r.act = 1
+    assert "ARCHAIC_TOOTH" in opts("OROBAS", r) and "TOUCH_OF_OROBAS" in opts("OROBAS", r)
+    r.deck.remove("BASH"); assert "ARCHAIC_TOOTH" not in opts("OROBAS", r)
+    assert {"PRISMATIC_GEM", "SEA_GLASS"} <= opts("OROBAS", r)
+    r = fresh(); assert "PAELS_TOOTH" in opts("PAEL", r) and "PAELS_LEGION" in opts("PAEL", r) and "PAELS_CLAW" in opts("PAEL", r)
+    r.deck = ["STRIKE_IRONCLAD"] * 4
+    assert "PAELS_TOOTH" not in opts("PAEL", r) and "PAELS_CLAW" not in opts("PAEL", r)
+    r.deck = ["STRIKE_IRONCLAD"] * 3 + ["GREED", "CURSE_OF_THE_BELL"]  # Eternal cards aren't removable: 3 removable
+    assert "PAELS_TOOTH" not in opts("PAEL", r)
+    r.deck += ["STRIKE_IRONCLAD"] * 2; assert "PAELS_TOOTH" in opts("PAEL", r)
+    r.relics.add("PAELS_LEGION"); assert "PAELS_LEGION" not in opts("PAEL", r)
+    r = fresh(); assert "NUTRITIOUS_SOUP" in opts("TEZCATARA", r)
+    r.deck = [c for c in r.deck if c != "STRIKE_IRONCLAD"]; assert "NUTRITIOUS_SOUP" not in opts("TEZCATARA", r)
+    r = fresh(); r.act = 1
+    o = opts("DARV", r)
+    assert not {"PHILOSOPHERS_STONE", "VELVET_CHOKER"} & o and {"ECTOPLASM", "SOZU", "DUSTY_TOME", "ASTROLABE"} <= o
+    assert all(len(set(ancient_options("DARV", random.Random(s), r))) == 3 for s in range(200))
+
+
+def test_choose_ancient():
+    r = Run(random.Random(3)); o = r.ancient_opts
+    r.choose_ancient(0); assert o[0] in r.relics and r.ancient is None
+    r = Run(random.Random(3)); r.choose_ancient(2); assert o[2] in r.relics
+
+
+def drain(r):
+    """Answer every queued prompt the way a policy would (first choice, skip cards, take potions)."""
+    while (nxt := r.next_reward()):
+        if nxt[0] == "deck":
+            while r.deck_prompt:
+                r.deck_pick(r.deck_choices()[0])
+        elif nxt[0] == "potion":
+            r.take_potion(r.potions.index(None) if None in r.potions else 0)
+    assert r.pending == [] and r.deck_prompt is None
+
+
+def test_deck_prompt_shortfalls():
+    # Precarious Shears with 1 removable card: takes it, ends, the damage still lands
+    r = fresh(); r.deck = ["STRIKE_IRONCLAD", "GREED", "CURSE_OF_THE_BELL"]; r.obtain("PRECARIOUS_SHEARS", "t"); hp = r.hp
+    assert r.next_reward() == ("deck", ("remove", 2)) and r.deck_choices() == ["STRIKE_IRONCLAD"]
+    r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None and r.deck == ["GREED", "CURSE_OF_THE_BELL"]
+    assert r.hp == hp - 16 and r.shears_damage == 0 and r.next_reward() is None
+    # Empty Cage with 1 removable card
+    r = fresh(); r.deck = ["BASH", "GREED"]; r.obtain("EMPTY_CAGE", "t"); r.next_reward(); r.deck_pick("BASH")
+    assert r.deck_prompt is None and r.deck == ["GREED"]
+    # nothing qualifies at all: the prompt never opens
+    r = fresh(); r.deck = ["GREED"]; r.obtain("BIIIG_HUG", "t"); assert r.next_reward() is None and r.deck_prompt is None
+    # Pael's Tooth with 2 upgradable cards: stores both, then closes (an already-upgraded copy doesn't qualify)
+    r = fresh(); r.deck = ["BASH", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD+", "GREED"]; r.obtain("PAELS_TOOTH", "t"); r.next_reward()
+    assert r.deck_choices() == ["BASH", "STRIKE_IRONCLAD"]
+    r.deck_pick("BASH"); assert r.deck_prompt == ("store", 4); r.deck_pick("STRIKE_IRONCLAD")
+    assert r.deck_prompt is None and r.tooth == ["BASH", "STRIKE_IRONCLAD"] and r.deck == ["DEFEND_IRONCLAD+", "GREED"]
+    # Yummy Cookie with 2 upgradable cards
+    r = fresh(); r.deck = ["BASH", "STRIKE_IRONCLAD", "DEFEND_IRONCLAD+"]; r.obtain("YUMMY_COOKIE", "t"); r.next_reward()
+    r.deck_pick("BASH"); r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None and r.deck == ["BASH+", "STRIKE_IRONCLAD+", "DEFEND_IRONCLAD+"]
+    # Astrolabe with 2 cards: both transformed (upgraded), none twice
+    r = fresh(); r.deck = ["BASH", "STRIKE_IRONCLAD"]; r.obtain("ASTROLABE", "t"); r.next_reward()
+    r.deck_pick("BASH"); assert r.deck_prompt == ("transform+", 2) and r.deck_choices() == ["STRIKE_IRONCLAD"]
+    r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None and all(c.endswith("+") for c in r.deck) and "BASH" not in r.deck
+    # Eternal curses are never offered by remove, store, transform or upgrade; clone takes the rest
+    for relic in ("BIIIG_HUG", "ASTROLABE", "NEW_LEAF", "PAELS_TOOTH", "DOLLYS_MIRROR", "POMANDER"):
+        r = fresh(); r.deck += ["GREED", "CURSE_OF_THE_BELL"]; r.obtain(relic, "t"); r.next_reward()
+        assert not {"GREED", "CURSE_OF_THE_BELL"} & set(r.deck_choices()), relic
+    r = fresh(); r.deck = ["BASH"]; r.obtain("DOLLYS_MIRROR", "t"); r.next_reward(); r.deck_pick("BASH")
+    assert r.deck == ["BASH", "BASH"] and r.deck_prompt is None
+    r = fresh(); r.deck = ["BASH+", "BASH"]; r.obtain("BIIIG_HUG", "t"); r.next_reward(); assert r.deck_choices() == ["BASH"]
+    r.deck_pick("BASH"); r.deck_pick("BASH"); assert r.deck == [] and r.deck_prompt is None  # a plain copy goes first
+
+
+def test_next_reward_bundle():
+    r = got("SCROLL_BOXES"); n = len(r.deck); assert r.pending == [("bundle", None)]
+    assert r.next_reward() is None and len(r.deck) == n + 3 and r.pending == []
+
+
+def test_neows_bones():
+    hit = 0
+    for seed in range(60):
+        r = Run(random.Random(seed)); r.obtain("NEOWS_BONES", "t"); n_curses = sum(base_id(c) in CURSE_POOL for c in r.deck)
+        assert n_curses >= 1  # the final random curse
+        picks = [x for x, _ in r.relic_log[1:] if x != "NEOWS_BONES"]
+        assert len(r.relics - {"NEOWS_BONES"}) >= 2 and "NEOWS_BONES" not in picks
+        hit += any(p == "deck" for p, _ in r.pending)
+        drain(r)  # every prompt resolves
+    assert hit > 5
+    r = Run(random.Random(0)); r.relics |= set(NEOW_CURSE) - {"NEOWS_BONES"}
+    r.relics |= {"POMANDER", "STONE_HUMIDIFIER", "NUTRITIOUS_OYSTER", "NEOWS_TALISMAN", "LAVA_ROCK", "SMALL_CAPSULE"}
+    r.obtain("NEOWS_BONES", "t"); assert len(r.relic_log) == 3  # only relics it doesn't hold: 7 left, never a repeat
+    assert len({x for x, _ in r.relic_log}) == 3
+
+
 for _t in (test_relic_coverage, test_max_hp_and_gold, test_card_adds, test_transform, test_bag_relics, test_lava_rock,
            test_silver_crucible, test_fishing_rod, test_paels_tooth, test_pumpkin_candle, test_card_offers, test_deck_prompts,
-           test_potion_cap, test_sozu_after_phial, test_touch_of_orobas):
+           test_potion_cap, test_sozu_after_phial, test_touch_of_orobas, test_neow_options, test_seeds_unchanged,
+           test_act2_ancient_odds, test_ancient_deck_options, test_choose_ancient, test_deck_prompt_shortfalls,
+           test_next_reward_bundle, test_neows_bones):
     _t()
-print("plan 2c task 3 checks ok")
+print("plan 2c task 4 checks ok")

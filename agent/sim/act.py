@@ -13,7 +13,7 @@ from .engine import ENCOUNTERS, HIVE_BOSSES, HIVE_ELITES, HIVE_NORMALS, HIVE_WEA
 from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS
 from .map import ActMap, Node, generate_map
 from .potions import ANY_TIME, POTION_CAP, POTION_POOL, POTION_SLOTS, USABLE, random_potion
-from .relics import IRONCLAD_RELICS, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
+from .relics import IRONCLAD_RELICS, ancient_options, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
 
 STARTING_GOLD = 99  # Ironclad.StartingGold
 GOLD = {"Monster": (10, 20), "Elite": (35, 45), "Boss": (100, 100)}  # EncounterModel.Min/MaxGoldReward
@@ -354,7 +354,7 @@ class Run:
         self.potions: list[str | None] = [None] * POTION_SLOTS
         self.potion_odds = PotionOdds()
         self.potion_drop: str | None = None  # the potion next_reward last surfaced, until taken or skipped
-        # ("cards", offer) | ("potion", pid) | ("deck", (kind, n)) | ("bundle", None), in order. Task 4 answers the last two.
+        # ("cards", offer) | ("potion", pid) | ("deck", (kind, n)) | ("bundle", None), in order. deck_pick answers a deck prompt; a bundle resolves in next_reward.
         self.pending: list[tuple[str, object]] = []
         self.in_win = False  # inside win(): the card offers are encounter rewards (Lasting Candy)
         self.tooth: list[str] = []  # Pael's Tooth's stored cards
@@ -370,6 +370,65 @@ class Run:
         self.lava_ok = False  # Lava Lamp lights the card offers made inside win()
         self.bridge_card: int | None = None  # Slippery Bridge: deck index of the card at risk
         self.bridge_skipped: set[int] = set()
+        self.deck_prompt: tuple[str, int] | None = None  # the open deck prompt: (kind, picks left)
+        self._transformed: list[int] = []  # deck indices a transform prompt has already changed
+        self.ancient: str | None = "NEOW"  # the Ancient whose 3 options (ancient_opts) wait for choose_ancient
+        self.ancient_opts: list[str] = ancient_options("NEOW", self._ancient_rng("NEOW"), self)
+
+    def _ancient_rng(self, ancient: str) -> random.Random:
+        """EventModel.BeginEvent's own Rng(seed + hash(id)): option generation never draws from the run rng."""
+        return random.Random(self.event_seed + zlib.crc32(ancient.encode()))
+
+    def choose_ancient(self, i: int) -> None:
+        self.obtain(self.ancient_opts[i], "ancient")
+        self.ancient = None
+
+    def deck_choices(self) -> list[str]:
+        """Base ids the open prompt accepts (deck order, no repeats): not Eternal for remove / store / transform, upgradable for
+        upgrade and store, any non-Eternal card for clone."""
+        kind = self.deck_prompt[0]
+        out = []
+        for i, c in enumerate(self.deck):
+            b = base_id(c)
+            if b in ETERNAL or b in out or (kind.startswith("transform") and i in self._transformed):
+                continue
+            if kind in ("upgrade", "store") and c not in UPGRADABLE:
+                continue
+            out.append(b)
+        return out
+
+    def _open_deck(self, prompt: tuple[str, int]) -> bool:
+        """Open a deck prompt; False (and closed again) if nothing qualifies."""
+        self.deck_prompt, self._transformed = prompt, []
+        if not self.deck_choices():
+            self._close_deck()
+        return self.deck_prompt is not None
+
+    def _close_deck(self) -> None:
+        if self.deck_prompt[0] == "remove" and self.shears_damage:  # Precarious Shears, after its removals
+            self.lose_hp(self.shears_damage)
+            self.shears_damage = 0
+        self.deck_prompt = None
+
+    def deck_pick(self, card: str) -> None:
+        """Apply one pick of the open prompt (a base id from deck_choices). Closes it after its last pick or when nothing else qualifies."""
+        kind, n = self.deck_prompt
+        assert card in self.deck_choices(), (card, kind)
+        i = self.deck.index(card) if card in self.deck else self.deck.index(card + "+")  # a plain copy first
+        if kind == "remove":
+            del self.deck[i]
+        elif kind == "upgrade":
+            self.deck[i] = upgrade(card)
+        elif kind == "store":
+            self.tooth.append(self.deck.pop(i))
+        elif kind == "clone":
+            self.add_card(self.deck[i])
+        else:  # transform, transform+
+            self.transform(i, upgraded=kind == "transform+")
+            self._transformed.append(i)
+        self.deck_prompt = (kind, n - 1)
+        if n == 1 or not self.deck_choices():
+            self._close_deck()
 
     def gain_gold(self, amount: int) -> None:
         """PlayerCmd.GainGold: Bowler Hat on the decimal, then truncated; then Dragon Fruit."""
@@ -465,9 +524,14 @@ class Run:
         """Pop pending until something needs a decision. An unmodeled potion is used up and skipped, as is any under Sozu."""
         while self.pending:
             kind, what = self.pending.pop(0)
-            if kind != "potion":
+            if kind == "bundle":
+                self.bundle()
+            elif kind == "deck":
+                if self._open_deck(what):
+                    return kind, what
+            elif kind != "potion":
                 return kind, what
-            if what in USABLE and "SOZU" not in self.relics:
+            elif what in USABLE and "SOZU" not in self.relics:
                 self.potion_drop = what
                 return kind, what
             self.potion_drop = None
@@ -653,8 +717,8 @@ class Run:
             self.add_card(upgrade(self.tooth.pop(self.rng.randrange(len(self.tooth)))))
 
     def next_act(self) -> None:
-        """RunManager.EnterAct, then Act 2's Ancient: a new map, rooms and events, healed to full (A0). Its relic
-        offer isn't modeled. Deck, relics, potions, gold, rarity and potion odds carry over."""
+        """RunManager.EnterAct, then Act 2's Ancient: a new map, rooms and events, healed to full (A0). Its three
+        relics wait in ancient_opts. Deck, relics, potions, gold, rarity and potion odds carry over."""
         self.act = 1
         self.map = generate_map(self.rng, hive=True)
         self.node = self.map.start
@@ -665,6 +729,9 @@ class Run:
         self.events_visited = 0
         self.unknown_odds, self.last_room, self.shop = UnknownOdds(), None, None
         self.hp = self.max_hp
+        pool = ["OROBAS", "PAEL", "TEZCATARA"] + ["DARV"] * (self.rng.random() < 0.5)  # RunManager.GenerateRooms: last UpFront call
+        self.ancient = self.rng.choice(pool)
+        self.ancient_opts = ancient_options(self.ancient, self._ancient_rng(self.ancient), self)
 
     def buy(self, slot: int) -> None:
         s = self.shop
@@ -889,7 +956,7 @@ class Run:
             if i is not None:
                 deck[i] = "BREAK+" if deck[i].endswith("+") else "BREAK"
         elif relic == "NEOWS_BONES":  # 2 other Neow relics, each with its own effect and prompts, then a random curse
-            others = [r for r in NEOW_CURSE + NEOW_POSITIVE + tuple(r for p in NEOW_PAIRS for r in p) if r != relic]
+            others = [r for r in NEOW_CURSE + NEOW_POSITIVE + tuple(r for p in NEOW_PAIRS for r in p) if r != relic and r not in self.relics]
             rng.shuffle(others)
             for other in others[:2]:
                 self.obtain(other, "neow")
