@@ -34,40 +34,44 @@ RELIC_POOL = {
 # Neow (Neow.cs): GenerateInitialOptions' lists. NEOW_PAIRS are the three NextBool pairs in rng order (the first is skipped when
 # the curse is Large Capsule); NEOW_PARTNER maps a curse to the positive that leaves the list with it. Massive Scroll is never
 # offered in single player (IsAllowed: more than 1 player), so it is left out everywhere.
-NEOW_CURSE = ("CURSED_PEARL", "HEFTY_TABLET", "LARGE_CAPSULE", "LEAFY_POULTICE", "NEOWS_BONES", "PRECARIOUS_SHEARS", "SILKEN_TRESS",
-              "SILVER_CRUCIBLE")
+# The 2026-11-20 patch added Dowsing Rod and Neow's Sacrifice (found live: the shipped game, not decompiled/, was newer).
+NEOW_CURSE = ("CURSED_PEARL", "DOWSING_ROD", "HEFTY_TABLET", "LARGE_CAPSULE", "LEAFY_POULTICE", "NEOWS_BONES", "NEOWS_SACRIFICE",
+              "PRECARIOUS_SHEARS", "SILKEN_TRESS", "SILVER_CRUCIBLE")
 NEOW_POSITIVE = ("ARCANE_SCROLL", "BOOMING_CONCH", "FISHING_ROD", "GOLDEN_PEARL", "KALEIDOSCOPE", "LEAD_PAPERWEIGHT", "LOST_COFFER",
                  "NEOWS_TORMENT", "NEW_LEAF", "PHIAL_HOLSTER", "PRECISE_SCISSORS", "SCROLL_BOXES", "WINGED_BOOTS")
 NEOW_PAIRS = (("LAVA_ROCK", "SMALL_CAPSULE"), ("NUTRITIOUS_OYSTER", "STONE_HUMIDIFIER"), ("NEOWS_TALISMAN", "POMANDER"))
-NEOW_PARTNER = {"CURSED_PEARL": "GOLDEN_PEARL", "HEFTY_TABLET": "ARCANE_SCROLL", "LEAFY_POULTICE": "NEW_LEAF",
-                "PRECARIOUS_SHEARS": "PRECISE_SCISSORS"}
+NEOW_PARTNER = {"CURSED_PEARL": ("GOLDEN_PEARL",), "HEFTY_TABLET": ("ARCANE_SCROLL",), "LEAFY_POULTICE": ("NEW_LEAF",),
+                "PRECARIOUS_SHEARS": ("PRECISE_SCISSORS",), "NEOWS_SACRIFICE": ("PHIAL_HOLSTER", "LOST_COFFER")}
 # Act 2's Ancients: (pool 1, pool 2, pool 3) as the source lists them before the conditional entries (Task 4 adds Orobas's
 # Prismatic Gem / Sea Glass and Touch of Orobas / Archaic Tooth, Pael's Claw / Tooth / Growth / Legion, Tezcatara's Nutritious Soup).
 ANCIENTS = {
-    "OROBAS": (("ELECTRIC_SHRYMP", "GLASS_EYE", "SAND_CASTLE"), ("ALCHEMICAL_COFFER", "DRIFTWOOD", "RADIANT_PEARL"), ()),
+    "OROBAS": (("ELECTRIC_SHRYMP", "GLASS_EYE"), ("ALCHEMICAL_COFFER", "DRIFTWOOD", "RADIANT_PEARL", "SAND_CASTLE"), ()),
     "PAEL": (("PAELS_FLESH", "PAELS_HORN", "PAELS_TEARS"), ("PAELS_WING",), ("PAELS_EYE", "PAELS_BLOOD")),
     "TEZCATARA": (("VERY_HOT_COCOA", "YUMMY_COOKIE"), ("BIIIG_HUG", "STORYBOOK", "TOASTY_MITTENS"),
                   ("GOLDEN_COMPASS", "PUMPKIN_CANDLE", "TOY_BOX", "SEAL_OF_GOLD")),
 }
-# Darv's 9 sets in source order: (relics, the act index it needs or None). One relic is drawn per set that passes.
+# Darv's 11 sets in source order: (relics, the acts that allow it). One relic is drawn per set that passes. Since the 2026-11-20 patch
+# Ectoplasm and Sozu are separate sets (Act 2 only) and Philosopher's Stone and Velvet Choker are too (Act 2 or later).
 DARV_SETS = (
     (("ASTROLABE",), None), (("BLACK_STAR",), None), (("CALLING_BELL",), None), (("EMPTY_CAGE",), None), (("PANDORAS_BOX",), None),
-    (("RUNIC_PYRAMID",), None), (("SNECKO_EYE",), None), (("ECTOPLASM", "SOZU"), 1), (("PHILOSOPHERS_STONE", "VELVET_CHOKER"), 2),
+    (("RUNIC_PYRAMID",), None), (("SNECKO_EYE",), None), (("ECTOPLASM",), 1), (("SOZU",), 1), (("PHILOSOPHERS_STONE",), 1, True),
+    (("VELVET_CHOKER",), 1, True),
 )
 ANCIENT_RELICS = frozenset(NEOW_CURSE + NEOW_POSITIVE + tuple(r for pair in NEOW_PAIRS for r in pair)
                            + tuple(r for pools in ANCIENTS.values() for pool in pools for r in pool)
                            + ("PRISMATIC_GEM", "SEA_GLASS", "TOUCH_OF_OROBAS", "ARCHAIC_TOOTH", "PAELS_CLAW", "PAELS_TOOTH",
                               "PAELS_GROWTH", "PAELS_LEGION", "NUTRITIOUS_SOUP", "DUSTY_TOME")
-                           + tuple(r for relics, _ in DARV_SETS for r in relics))
+                           + tuple(r for relics, *_ in DARV_SETS for r in relics))
 # ponytail: relics that need a system the sim lacks. They are left out of RELICS (so never bought or modeled) but the game's
 # offers (Neow, Ancients, shops, rewards) still list them, so picking one is never better than in the game.
 # Missing: enchantments (Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw,
 # Pael's Growth, Nutritious Soup), multi-option rests (Miniature Tent), other characters' card pools (Kaleidoscope, Sea Glass), free
-# travel (Winged Boots), extra turns (Pael's Eye), pets (Pael's Legion), map changes (Golden Compass), wax relics (Toy Box).
+# travel (Winged Boots), extra turns (Pael's Eye), pets (Pael's Legion), map changes (Golden Compass), wax relics (Toy Box), quest and
+# timed curse cards (Dowsing Rod's Dowsing, Neow's Sacrifice's Guilty and Ambergris). Both Neow ones are good picks in the game, so inert is harder.
 INERT_RELICS = frozenset({
     "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "MYSTIC_LIGHTER", "MINIATURE_TENT",
     "KALEIDOSCOPE", "WINGED_BOOTS", "SEA_GLASS", "ELECTRIC_SHRYMP", "PAELS_CLAW", "PAELS_GROWTH", "PAELS_EYE", "PAELS_LEGION",
-    "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX",
+    "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX", "DOWSING_ROD", "NEOWS_SACRIFICE",
 })
 # The relics whose effect is in sim/act.py (on obtain, rewards, rest sites, gold, potions), not in a fight. The rest of RELICS
 # are the combat ones; every relic in RELICS must be in one of the two sets.
@@ -115,7 +119,7 @@ def neow_options(rng: random.Random, run) -> list[str]:
     """Neow.GenerateInitialOptions: the curse (NextItem), then the positives minus its partner plus one of each NextBool pair
     (the first pair skipped under Large Capsule), UnstableShuffle, take 2, the curse last. All of these are allowed in single player."""
     curse = rng.choice(NEOW_CURSE)
-    positives = [r for r in NEOW_POSITIVE if r != NEOW_PARTNER.get(curse)]
+    positives = [r for r in NEOW_POSITIVE if r not in NEOW_PARTNER.get(curse, ())]
     for k, pair in enumerate(NEOW_PAIRS):
         if k or curse != "LARGE_CAPSULE":
             positives.append(pair[rng.random() >= 0.5])
@@ -143,6 +147,6 @@ def ancient_options(ancient: str, rng: random.Random, run) -> list[str]:
         pool1 = ANCIENTS[ancient][0] + ("NUTRITIOUS_SOUP",) * ("STRIKE_IRONCLAD" in deck)
         return [rng.choice(pool1), rng.choice(ANCIENTS[ancient][1]), rng.choice(ANCIENTS[ancient][2])]
     assert ancient == "DARV", ancient
-    relics = [rng.choice(rs) for rs, act in DARV_SETS if act in (None, run.act)]
+    relics = [rng.choice(s[0]) for s in DARV_SETS if s[1] is None or (run.act >= s[1] if len(s) > 2 else run.act == s[1])]
     rng.shuffle(relics)
     return relics[:2] + ["DUSTY_TOME"] if rng.random() < 0.5 else relics[:3]

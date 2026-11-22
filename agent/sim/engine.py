@@ -632,7 +632,8 @@ ENEMY_PW = ("HardToKillPower", "ThornsPower", "ImbalancedPower", "BurrowedPower"
             "PersonalHivePower", "VitalSparkPower", "ReattachPower", "EscapeArtistPower", "FlutterPower", "SwipePower", "HatchPower",
             "CrabRagePower", "BackAttackLeftPower", "BackAttackRightPower", "SandpitPower", "ShrinkPower", "DemisePower")
 HISTORY_FIELDS = ("tender_plays", "facing", "exhausted_this_turn", "hp_lost_this_turn", "attack_plays", "block_plays",
-                  "hp_loss_events", "bonus_damage", "crimson_self", "inferno_self", "skill_plays", "inst", "combat_plays")
+                  "hp_loss_events", "bonus_damage", "crimson_self", "inferno_self", "skill_plays", "inst", "combat_plays",
+                  "attacks_done", "skills_done", "powers_done", "cards_done", "attacks_last", "cards_last")  # the relic hooks' counters
 
 
 @dataclass
@@ -920,6 +921,12 @@ class SimCombat:
         options = tuple(c for c in self.hand if self._offered(kind, source, c))
         if source == "ENTROPY":
             return self._resume_turn(hand_index, options)
+        if source == "TOASTY_MITTENS":
+            self.choice_log.append((source, self.hand[hand_index], options))
+            self.pending_choice = None
+            self._toasty([self.hand[hand_index]])
+            self._after_toasty()
+            return {"ok": True, "choice": self.pending_choice}
         return self._resume_play(self._take(kind, hand_index, source), options)
 
     def choose_generated(self, i: int | None) -> dict:
@@ -1856,9 +1863,9 @@ class SimCombat:
     def _debuff(self, e: _Enemy, name: str, amount: int, card: bool = True) -> None:
         """Vulnerable / Weak / Mangle on an enemy. ArtifactPower negates it and spends a charge.
         card: applied by a card (Unsettling Lamp); potions and relics pass False."""
-        if card and "UNSETTLING_LAMP" in self.relics:
-            # The first card to apply a debuff doubles all its debuffs, even one Artifact then negates
-            # (BeforePowerAmountChanged runs first). ponytail: "that card" = the play id, so a nested autoplay isn't it.
+        if card and "UNSETTLING_LAMP" in self.relics and not e.artifact:
+            # The first card to apply a debuff doubles all its debuffs; one on an Artifact holder doesn't count (the patch added that
+            # check). ponytail: "that card" = the play id, so a nested autoplay isn't it.
             if self.rt.setdefault("lamp", self._play_id) == self._play_id:
                 amount *= 2
         if e.artifact:
@@ -2419,13 +2426,6 @@ class SimCombat:
         if self.round == 1:  # Innate cards go on top of the draw pile, and the hand draw is at least that many
             innate = [c for c in self.draw_pile if CARDS[c].innate]
             self.draw_pile = [c for c in self.draw_pile if not CARDS[c].innate] + innate
-        if "TOASTY_MITTENS" in R:  # BeforeHandDraw: exhaust the top card (turn 1: the top non-Innate one), then +1 Strength
-            self._shuffle_if_necessary()
-            top = [c for c in reversed(self.draw_pile) if not (self.round == 1 and CARDS[c].innate)] or self.draw_pile[::-1]
-            if top:
-                self.draw_pile.pop(next(i for i, c in enumerate(self.draw_pile) if c is top[0]))
-                self._exhaust(top[0])
-            self._gain_strength(1)
         draw = HAND_DRAW_COUNT + (2 if "BAG_OF_PREPARATION" in R and self.round == 1 else 0) + \
             (3 if "POCKETWATCH" in R and self.round > 1 and self.cards_last <= 3 else 0)
         draw += 1 if self.pw.get("ClarityPower") else 0  # ModifyHandDraw
@@ -2435,7 +2435,24 @@ class SimCombat:
         if self.round == 1:
             draw = min(max(draw, len([c for c in self.draw_pile if CARDS[c].innate])), MAX_HAND_SIZE)
         self._draw(draw, hand_draw=True)
-        # AfterPlayerTurnStart. ponytail: hook order assumed Crimson Mantle, then Inferno.
+        # AfterPlayerTurnStart (the 2026-11-20 patch moved Toasty Mittens here: exhaust a hand card of your choice, then +1 Strength).
+        # ponytail: relic hook order assumed before the powers'; the prompt is skipped (all exhausted) with at most 1 card in hand.
+        if "TOASTY_MITTENS" in R and self.in_combat and not self._ending():
+            if len(self.hand) > 1:
+                self.pending_choice = {"kind": "hand", "source": "TOASTY_MITTENS"}
+                self.is_play_phase = True
+                return
+            self._toasty(self.hand[:])
+        self._after_toasty()
+
+    def _toasty(self, cards: list) -> None:
+        for c in cards:
+            self.hand.remove(c)
+            self._exhaust(c)
+        self._gain_strength(1)
+
+    def _after_toasty(self) -> None:
+        # ponytail: hook order assumed Crimson Mantle, then Inferno.
         if self.in_combat and self.pw.get("CrimsonMantlePower"):
             self._lose_hp(self.crimson_self)
             if self.in_combat:
@@ -2533,9 +2550,9 @@ class SimCombat:
             self._gain_energy(4)
         if self.rt.pop("tears", None):  # Pael's Tears: it ended the last turn with energy left
             self._gain_energy(2)
-        if "SEAL_OF_GOLD" in R and self.gold + self.gold_gained >= 5:  # PlayerCmd.GainEnergy, then LoseGold
+        if "SEAL_OF_GOLD" in R and self.gold + self.gold_gained >= 3:  # PlayerCmd.GainEnergy, then LoseGold (3 since the 2026-11-20 patch)
             self._gain_energy(1)
-            self.gold_gained -= 5
+            self.gold_gained -= 3
         if "BRIMSTONE" in R:
             self._gain_strength(2)
             for e in self._hittable():

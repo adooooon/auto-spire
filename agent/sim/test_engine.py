@@ -726,7 +726,7 @@ from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rari
 from .potions import MAX_POTION_SLOTS  # noqa: E402
 
 assert [len(v) for v in RELIC_POOL.values()] == [26, 32, 38, 26]
-assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 18
+assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 20
 assert len(RELICS) == 122 + len(ANCIENT_RELICS) - len(INERT_RELICS)
 assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 32, 38, 19]
 assert relic_rarity("VAJRA") == "COMMON" and relic_rarity("BRIMSTONE") == "SHOP" and MAX_POTION_SLOTS == 5
@@ -1145,6 +1145,10 @@ c.play_card(0, 1)
 assert c.enemies[0].vulnerable == 4
 c.play_card(0, 1)
 assert c.enemies[0].vulnerable == 6
+# an Artifact holder blocks the doubling and doesn't spend the first play's claim (2026-11-20 patch)
+c = hand(rc("UNSETTLING_LAMP"), B, B); c.enemies[0].hp = c.enemies[0].max_hp = 500; c.enemies[0].artifact = 1
+c.play_card(0, 1); assert c.enemies[0].vulnerable == 0 and c.enemies[0].artifact == 0
+c.play_card(0, 1); assert c.enemies[0].vulnerable == 4
 # UNCEASING_TOP: an emptied hand after a play draws 1; not at end of turn.
 c = hand(rc("UNCEASING_TOP"), D, D)
 c.play_card(0)
@@ -2883,11 +2887,12 @@ test_shaped_rock()
 def test_relic_data():
     from .relics import ANCIENTS, COMBAT_RELICS, DARV_SETS, NEOW_CURSE, NEOW_PAIRS, NEOW_PARTNER, NEOW_POSITIVE
     pool = {r for v in RELIC_POOL.values() for r in v}
-    assert len(ANCIENT_RELICS) == 69 and not ANCIENT_RELICS & pool and "MASSIVE_SCROLL" not in ANCIENT_RELICS | pool
+    assert len(ANCIENT_RELICS) == 71 and not ANCIENT_RELICS & pool and "MASSIVE_SCROLL" not in ANCIENT_RELICS | pool
     assert not INERT_RELICS & RELICS and RELICS == (pool | ANCIENT_RELICS) - INERT_RELICS and COMBAT_RELICS <= RELICS
-    assert len(NEOW_CURSE) == 8 and len(NEOW_POSITIVE) == 13 and NEOW_PAIRS[0] == ("LAVA_ROCK", "SMALL_CAPSULE")
-    assert NEOW_PARTNER["PRECARIOUS_SHEARS"] == "PRECISE_SCISSORS" and set(NEOW_PARTNER.values()) <= set(NEOW_POSITIVE)
-    assert [len(DARV_SETS), DARV_SETS[7], DARV_SETS[8][1]] == [9, (("ECTOPLASM", "SOZU"), 1), 2]
+    assert len(NEOW_CURSE) == 10 and len(NEOW_POSITIVE) == 13 and NEOW_PAIRS[0] == ("LAVA_ROCK", "SMALL_CAPSULE")
+    assert NEOW_PARTNER["PRECARIOUS_SHEARS"] == ("PRECISE_SCISSORS",) and {p for v in NEOW_PARTNER.values() for p in v} <= set(NEOW_POSITIVE)
+    assert NEOW_PARTNER["NEOWS_SACRIFICE"] == ("PHIAL_HOLSTER", "LOST_COFFER") and {"DOWSING_ROD", "NEOWS_SACRIFICE"} <= INERT_RELICS
+    assert [len(DARV_SETS), DARV_SETS[7], DARV_SETS[8], DARV_SETS[10]] == [11, (("ECTOPLASM",), 1), (("SOZU",), 1), (("VELVET_CHOKER",), 1, True)]
     assert ANCIENTS["PAEL"][0] == ("PAELS_FLESH", "PAELS_HORN", "PAELS_TEARS") and set(ANCIENTS) == {"OROBAS", "PAEL", "TEZCATARA"}
     assert {"DUSTY_TOME", "PRISMATIC_GEM", "TOUCH_OF_OROBAS"} <= ANCIENT_RELICS
 
@@ -2939,28 +2944,29 @@ test_snecko_eye()
 
 
 def test_toasty_mittens():
-    c = rc("TOASTY_MITTENS", deck=["STRIKE_IRONCLAD"] * 19 + ["BASH"]); assert len(c.exhaust_pile) == 1 and c.strength == 1
-    assert len(c.hand) == 5 and len(c.draw_pile) == 14
-    c.end_turn(); assert len(c.exhaust_pile) == 2 and c.strength == 2
-    # turn 1 skips an Innate top card (Dramatic Entrance is moved to the top)
-    c = rc("TOASTY_MITTENS", deck=["DEFEND_IRONCLAD"] * 19 + ["DRAMATIC_ENTRANCE"])
-    assert c.exhaust_pile == ["DEFEND_IRONCLAD"] and "DRAMATIC_ENTRANCE" in c.hand
-    c = rc("TOASTY_MITTENS", deck=["DRAMATIC_ENTRANCE"]); assert c.exhaust_pile == ["DRAMATIC_ENTRANCE"]  # nothing else: the Innate one
-    # an empty draw pile reshuffles the discard pile first
-    c = rc("TOASTY_MITTENS"); c.draw_pile, c.discard_pile = [], ["BASH", "BASH"]; n = len(c.exhaust_pile); c.hand = []
-    c.end_turn(); assert len(c.exhaust_pile) == n + 1 and c.strength == 2 and c.shuffles == 1
+    # AfterPlayerTurnStart (2026-11-20 patch): the player exhausts a hand card, then +1 Strength
+    c = rc("TOASTY_MITTENS", deck=["STRIKE_IRONCLAD"] * 19 + ["BASH"])
+    assert c.pending_choice == {"kind": "hand", "source": "TOASTY_MITTENS"} and len(c.hand) == 5 and c.strength == 0
+    assert c.choose_card(0).get("ok") and c.pending_choice is None and len(c.exhaust_pile) == 1 and c.strength == 1 and len(c.hand) == 4
+    c.end_turn(); assert c.pending_choice and len(c.hand) == 5
+    c.choose_card(2); assert len(c.exhaust_pile) == 2 and c.strength == 2
+    # a hand of one card is exhausted without asking; an empty hand only gives the Strength
+    c = rc("TOASTY_MITTENS", deck=["BASH"]); assert c.pending_choice is None and c.exhaust_pile == ["BASH"] and c.strength == 1
+    c = rc("TOASTY_MITTENS", deck=["DEFEND_IRONCLAD"] * 20); c.choose_card(0)
+    c.draw_pile, c.discard_pile = [], []; c.hand = []; c.end_turn(); assert c.pending_choice is None and c.strength == 2
 
 
 test_toasty_mittens()
 
 
 def test_seal_of_gold():
-    c = SimCombat(rng=random.Random(0)); c.relics, c.gold = {"SEAL_OF_GOLD"}, 12; c.fight("NIBBITS_WEAK")
-    assert c.energy == 4 and c.gold_gained == -5
-    c.end_turn(); assert c.energy == 4 and c.gold_gained == -10
-    c.end_turn(); assert c.energy == 3 and c.gold_gained == -10  # 2 gold left: under 5
+    # 3 gold per energy since the 2026-11-20 patch
+    c = SimCombat(rng=random.Random(0)); c.relics, c.gold = {"SEAL_OF_GOLD"}, 7; c.fight("NIBBITS_WEAK")
+    assert c.energy == 4 and c.gold_gained == -3
+    c.end_turn(); assert c.energy == 4 and c.gold_gained == -6
+    c.end_turn(); assert c.energy == 3 and c.gold_gained == -6  # 1 gold left: under 3
     c = SimCombat(rng=random.Random(0)); c.relics = {"SEAL_OF_GOLD"}; c.fight("NIBBITS_WEAK"); assert c.energy == 3 and c.gold_gained == 0
-    c = SimCombat(rng=random.Random(0)); c.relics, c.gold = {"SEAL_OF_GOLD"}, 5; c.fight("NIBBITS_WEAK")
+    c = SimCombat(rng=random.Random(0)); c.relics, c.gold = {"SEAL_OF_GOLD"}, 3; c.fight("NIBBITS_WEAK")
     assert c.energy == 4 and c.gold + c.gold_gained == 0
 
 

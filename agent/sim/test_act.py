@@ -1043,7 +1043,7 @@ def test_neow_options():
         o = neow_options(random.Random(seed), r)
         assert len(set(o)) == 3 and o[2] in NEOW_CURSE and "MASSIVE_SCROLL" not in o and r.ancient_opts == neow_options(
             r._ancient_rng("NEOW"), r)
-        assert NEOW_PARTNER.get(o[2]) not in o and not any(c in o[:2] for c in NEOW_CURSE)
+        assert not set(NEOW_PARTNER.get(o[2], ())) & set(o) and not any(c in o[:2] for c in NEOW_CURSE)
         assert r.rng.getstate() == state
         assert Run(random.Random(seed)).ancient_opts == r.ancient_opts  # same seed, same options
     # Lava Rock / Small Capsule are in the pool unless the curse is Large Capsule: over many rngs, never offered with it
@@ -1055,7 +1055,7 @@ def test_neow_options():
             assert "LAVA_ROCK" not in o and "SMALL_CAPSULE" not in o
         else:
             seen["lava/small"] += "LAVA_ROCK" in o or "SMALL_CAPSULE" in o
-    assert len(seen) == 9 and seen["lava/small"] > 100
+    assert len(seen) == 11 and seen["lava/small"] > 100  # 10 curses + the counter
 
 
 def test_seeds_unchanged():
@@ -1096,7 +1096,7 @@ def test_ancient_deck_options():
     r.deck = [c for c in r.deck if c != "STRIKE_IRONCLAD"]; assert "NUTRITIOUS_SOUP" not in opts("TEZCATARA", r)
     r = fresh(); r.act = 1
     o = opts("DARV", r)
-    assert not {"PHILOSOPHERS_STONE", "VELVET_CHOKER"} & o and {"ECTOPLASM", "SOZU", "DUSTY_TOME", "ASTROLABE"} <= o
+    assert {"ECTOPLASM", "SOZU", "DUSTY_TOME", "ASTROLABE"} <= o and {"PHILOSOPHERS_STONE", "VELVET_CHOKER"} <= o  # 2026-11-20 patch: Act 2 too
     assert all(len(set(ancient_options("DARV", random.Random(s), r))) == 3 for s in range(200))
 
 
