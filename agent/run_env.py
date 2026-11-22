@@ -482,7 +482,7 @@ class RunPolicyEnv(gym.Env):
 
 
 def run_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a part 3 run policy (boss_run_v1_final; 698b7ae) keeps its inputs and actions.
+    """(obs_map, act_map) for grow.py: where a g3 run policy (ppo_sts2_sim_boss_run_g3; 3f3d51b) keeps its inputs and actions.
     ponytail: only that layout (see env.combat_maps)."""
     old_ids = [c for c in CARD_IDS if c not in NEW_CARDS]
     pots = (list(OLD_POTION_IDS), POTION_IDS)

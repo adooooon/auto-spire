@@ -150,35 +150,37 @@ def _asks(card: dict) -> bool:
     return b in CHOICE_CARDS + COLORLESS_PROMPT_CARDS or (b == "ARMAMENTS" and not up) or (b == "TRUE_GRIT" and up)
 
 
-# card ids a part 3 model (boss_b_final; 698b7ae) lacks: Entropy's statuses, then (plan 2c) the curses, Ancient cards and tokens
-NEW_CARDS = {"BECKON", "BURN", "DEBRIS", "WITHER", "VOID", "CLUMSY", "DEBT", "DECAY", "DOUBT", "GUILTY", "INJURY", "NORMALITY",
-             "REGRET", "SHAME", "WRITHE", "GREED", "CURSE_OF_THE_BELL", "NEOWS_FURY", "BREAK", "RELAX", "BRIGHTEST_FLAME",
-             "CORRUPTION", "LUMINESCE", "SOOT"}
-
-
-# PLAYER_POWERS entries a part 3 model lacks: the potion powers (plan 2b)
-NEW_POWERS = {"ClarityPower", "DuplicationPower", "RadiancePower", "RegenPower", "GigantificationPower", "BufferPower", "RitualPower", "CorruptionPower"}  # CorruptionPower: plan 2c
-
-
-# a part 3 model's RELIC_IDS: the pool minus the 14 relics the sim did not model then (plan 2c models some and adds the Ancient relics)
-OLD_RELIC_IDS = sorted({r for ids in RELIC_POOL.values() for r in ids} - {
-    "RAZOR_TOOTH", "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "GAMBLING_CHIP", "DOLLYS_MIRROR",
-    "DINGY_RUG", "TOOLBOX", "LASTING_CANDY", "PETRIFIED_TOAD", "MINIATURE_TENT", "MYSTIC_LIGHTER"})
-OLD_POTION_IDS = ("BLOCK_POTION", "BLOOD_POTION", "DEXTERITY_POTION", "ENERGY_POTION", "EXPLOSIVE_AMPOULE", "FIRE_POTION",
-                  "FLEX_POTION", "SPEED_POTION", "STRENGTH_POTION", "SWIFT_POTION", "VULNERABLE_POTION", "WEAK_POTION")  # a part 3 model's POTION_IDS
+# What a g3 model (the grown 2b pair, 3f3d51b) lacks. grow.py's maps place its inputs and actions by name; everything new was appended.
+NEW_CARDS = {"CLUMSY", "DEBT", "DECAY", "DOUBT", "GUILTY", "INJURY", "NORMALITY", "REGRET", "SHAME", "WRITHE", "GREED", "CURSE_OF_THE_BELL",
+             "NEOWS_FURY", "BREAK", "RELAX", "BRIGHTEST_FLAME", "CORRUPTION", "LUMINESCE", "SOOT"}
+NEW_POWERS = {"CorruptionPower"}  # PLAYER_POWERS entries a g3 model lacks
+NEW_RELICS = {
+    "ALCHEMICAL_COFFER", "ARCANE_SCROLL", "ARCHAIC_TOOTH", "ASTROLABE", "BIIIG_HUG", "BLACK_STAR", "BOOMING_CONCH",
+    "CALLING_BELL", "CURSED_PEARL", "DINGY_RUG", "DOLLYS_MIRROR", "DRIFTWOOD", "DUSTY_TOME", "ECTOPLASM", "EMPTY_CAGE",
+    "FISHING_ROD", "GAMBLING_CHIP", "GLASS_EYE", "GOLDEN_PEARL", "HEFTY_TABLET", "LARGE_CAPSULE", "LASTING_CANDY", "LAVA_ROCK",
+    "LEAD_PAPERWEIGHT", "LEAFY_POULTICE", "LOST_COFFER", "NEOWS_BONES", "NEOWS_TALISMAN", "NEOWS_TORMENT", "NEW_LEAF",
+    "NUTRITIOUS_OYSTER", "PAELS_BLOOD", "PAELS_FLESH", "PAELS_HORN", "PAELS_TEARS", "PAELS_TOOTH", "PAELS_WING", "PANDORAS_BOX",
+    "PETRIFIED_TOAD", "PHIAL_HOLSTER", "PHILOSOPHERS_STONE", "POMANDER", "PRECARIOUS_SHEARS", "PRECISE_SCISSORS",
+    "PRISMATIC_GEM", "PUMPKIN_CANDLE", "RADIANT_PEARL", "RAZOR_TOOTH", "RUNIC_PYRAMID", "SAND_CASTLE", "SCROLL_BOXES",
+    "SEAL_OF_GOLD", "SILKEN_TRESS", "SILVER_CRUCIBLE", "SMALL_CAPSULE", "SNECKO_EYE", "SOZU", "STONE_HUMIDIFIER", "STORYBOOK",
+    "TOASTY_MITTENS", "TOOLBOX", "TOUCH_OF_OROBAS", "VELVET_CHOKER", "VERY_HOT_COCOA", "YUMMY_COOKIE"}
+NEW_POTIONS = {"SHAPED_ROCK"}
+OLD_RELIC_IDS = [r for r in RELIC_IDS if r not in NEW_RELICS]
+OLD_POTION_IDS = tuple(p for p in POTION_IDS if p not in NEW_POTIONS)
+OLD_POTION_PROMPTS = POTION_PROMPTS[:-2]  # TOOLBOX and GAMBLING_CHIP were appended in plan 2c
 
 
 def combat_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a part 3 model (boss_b_final; 698b7ae) keeps its inputs and actions. The potion
-    prompt block is new. ponytail: only that layout; an older model first grows into it with grow.py at its own commit."""
+    """(obs_map, act_map) for grow.py: where a g3 model (ppo_sts2_sim_boss_g3; 3f3d51b) keeps its inputs and actions.
+    ponytail: only that layout; an older model first grows into it with grow.py at its own commit."""
     old_cards = [c for c in CARD_IDS if c not in NEW_CARDS]
     old_powers = [p for p in PLAYER_POWERS if p not in NEW_POWERS]
     pots = (list(OLD_POTION_IDS), POTION_IDS)
-    obs = insert_map([6, "cards"] * MAX_HAND + [14, (old_powers, PLAYER_POWERS)] + ["cards"] * 3
-                     + [ENEMY_FEATURES - 2, ("skip", 2)] * MAX_ENEMIES  # each enemy's last 2 ENEMY_PW (Shrink, Demise) are new
+    obs = insert_map([6, "cards"] * MAX_HAND + [14, (old_powers, PLAYER_POWERS)] + ["cards"] * 3 + [ENEMY_FEATURES] * MAX_ENEMIES
                      + [pots] * POTION_SLOTS + [2] + [pots] * (MAX_POTION_SLOTS - POTION_SLOTS)
                      + [(OLD_RELIC_IDS, RELIC_IDS), len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
-                     + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS)], old_cards, CARD_IDS)
+                     + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS), (list(OLD_POTION_PROMPTS), POTION_PROMPTS), 1, "cards"],
+                     old_cards, CARD_IDS)
     act = insert_map([CHOOSE_DISCARD, "cards", GENERATED_OPTIONS + 1, "cards", 1], old_cards, CARD_IDS)  # discard, generated + skip, draw, done
     return obs, act
 

@@ -1,4 +1,4 @@
-"""Run with the part 3 checkout (698b7ae) agent/ as cwd and on PYTHONPATH: records part 3 layout states for test_data/grow_fixture.pkl.gz."""
+"""Run with the 2b checkout (3f3d51b) agent/ as cwd and on PYTHONPATH: records g3 (2b) layout states for test_data/grow_fixture.pkl.gz."""
 import copy, gzip, pickle, sys
 import numpy as np
 from sb3_contrib import MaskablePPO
@@ -24,9 +24,9 @@ while len(combat) < 40 or sum(bool(c.get('choice')) for c, _ in combat) < 5:
         done = done or trunc
 print("combat", len(combat), "prompts", sum(bool(c.get("choice")) for c, _ in combat), file=sys.stderr)
 
-# Run: the part 3 run policy (stochastic) with the part 3 combat model; every decision's obs and mask, plus a few full states.
-model = MaskablePPO.load("models/ppo_sts2_sim_boss_run_v1_final.zip", device="cpu")
-renv = RunPolicyEnv(combat_model="models/ppo_sts2_sim_boss_b_final.zip")
+# Run: the g3 run policy (stochastic) with the g3 combat model; every decision's obs and mask, plus a few full states.
+model = MaskablePPO.load("models/ppo_sts2_sim_boss_run_g3.zip", device="cpu")
+renv = RunPolicyEnv(combat_model="models/ppo_sts2_sim_boss_g3.zip")
 obs_l, mask_l, states, seen = [], [], [], {}
 seed = 0
 while len(obs_l) < 200 or len(seen) < 6:
