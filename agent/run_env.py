@@ -21,10 +21,10 @@ from sim.cards import CARDS, CHOICE_CARDS, NOT_BUYABLE, UPGRADABLE, base_id, is_
 from sim.engine import SimClient
 from sim.events import EVENT_OPTIONS, MODELED_EVENTS
 from sim.map import BOSS_ROW, COLS, ROOM_TYPES
-from sim.potions import MAX_POTION_SLOTS, POTION_IDS, POTION_SLOTS, USABLE
+from sim.potions import MAX_POTION_SLOTS, POTION_CAP, POTION_IDS, POTION_SLOTS, USABLE
 from sim.relics import RELIC_IDS, RELICS
 
-DECISIONS = ("path", "pick", "shop", "remove", "potion", "rest")
+DECISIONS = ("path", "pick", "shop", "remove", "potion", "rest", "ancient", "deck")
 HEAD_DECISIONS = DECISIONS[:4]  # the original observation head; the others are flagged in their appended blocks
 # Actions: [path: one per column][pick: 3 cards, skip][shop: one per slot, remove, leave]
 # [remove: one per card id, then an unused cancel slot] -- then, appended for grow.py:
@@ -48,22 +48,38 @@ REST_OPTIONS = ("HEAL", "LIFT", "DIG")  # [rest: one per option], then [rest: Sm
 REST = EVENT + EVENT_OPTIONS
 SMITH = REST + len(REST_OPTIONS)
 SHOP_COLORLESS_ACTION = SMITH + len(CARD_IDS)  # appended: [shop: buy colorless slot 0-1]
-N_ACTIONS = SHOP_COLORLESS_ACTION + len(SHOP_COLORLESS)
+# Appended for plan 2c (relics, Neow and Ancients); the "deck" decision reuses REMOVE + card id.
+ANCIENT = SHOP_COLORLESS_ACTION + len(SHOP_COLORLESS)  # [ancient: option 0-2]
+PICK_REROLL = ANCIENT + 3  # Driftwood
+PICK_SACRIFICE = PICK_REROLL + 1  # Pael's Wing
+PICK_4 = PICK_SACRIFICE + 1  # Lasting Candy's 4th card
+REST_KINDLE = PICK_4 + 1  # Pumpkin Candle
+POTION_TAKE_3 = REST_KINDLE + 1  # [potion: put in slot 5-9]
+DRINK_3 = POTION_TAKE_3 + POTION_CAP - MAX_POTION_SLOTS  # [path: drink an AnyTime potion in slot 5-9]
+N_ACTIONS = DRINK_3 + POTION_CAP - MAX_POTION_SLOTS
 
 
 def potion_take_action(slot: int) -> int:
+    if slot >= MAX_POTION_SLOTS:
+        return POTION_TAKE_3 + slot - MAX_POTION_SLOTS
     return POTION_TAKE + slot if slot < POTION_SLOTS else POTION_TAKE_2 + slot - POTION_SLOTS
 
 
 def drink_action(slot: int) -> int:
+    if slot >= MAX_POTION_SLOTS:
+        return DRINK_3 + slot - MAX_POTION_SLOTS
     return DRINK + slot if slot < POTION_SLOTS else DRINK_2 + slot - POTION_SLOTS
 
 
 def potion_take_slot(a: int) -> int:
+    if a >= POTION_TAKE_3:
+        return a - POTION_TAKE_3 + MAX_POTION_SLOTS
     return a - POTION_TAKE if a < POTION_SKIP else a - POTION_TAKE_2 + POTION_SLOTS
 
 
 def drink_slot(a: int) -> int:
+    if a >= DRINK_3:
+        return a - DRINK_3 + MAX_POTION_SLOTS
     return a - DRINK if a < SHOP_RELIC else a - DRINK_2 + POTION_SLOTS
 
 
@@ -87,8 +103,15 @@ EVENT_OBS = 1 + len(MODELED_EVENTS) + EVENT_OPTIONS * 3 + len(CARD_IDS)
 UPGRADE_OBS = 1 + 4 + len(CARD_IDS) + len(SHOP_SLOTS)
 # Appended last: the shop's colorless slots (card one-hot, price / 100, affordable) and whether each is upgraded (an Egg).
 COLORLESS_OBS = len(SHOP_COLORLESS) * (SLOT_FEATURES + 1)
+# Appended after that (plan 2c): ancient flag, which Ancient, each option's relic (zeros if inert), deck-prompt flag, its kind
+# (transform+ reads as transform) and picks left / 5, the 4th offered card (id, upgraded), reroll and sacrifice availability,
+# Kindle / 5, potion slots 5-9.
+ANCIENTS = ("NEOW", "OROBAS", "PAEL", "TEZCATARA", "DARV")
+DECK_KINDS = ("remove", "upgrade", "transform", "clone", "store")
+ANCIENT_OBS = 1 + len(ANCIENTS) + 3 * len(RELIC_IDS) + 1 + len(DECK_KINDS) + 1 + len(CARD_IDS) + 1 + 2 + 1 \
+    + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS)
 OBS_DIM = (len(HEAD_DECISIONS) + 5 + len(CARD_IDS) + len(ALL_BOSSES) + len(SHOP_SLOTS) * SLOT_FEATURES + 2
-           + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + RELIC_OBS + EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS)  # + 1: which act
+           + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + RELIC_OBS + EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS + ANCIENT_OBS)  # + 1: which act
 FLOOR_REWARD, CLEAR_REWARD = 0.1, 1.0
 MAX_DECISIONS = 500  # a run is ~40 decisions; this only stops a broken env
 
@@ -142,7 +165,8 @@ class RunPolicyEnv(gym.Env):
         super().reset(seed=seed)
         self.run = Run(random.Random(int(self.np_random.integers(2**31))))
         self.fight_env.client = SimClient(seed=self.run.rng.randrange(2**31))
-        self.decision, self.offered, self.room, self.back = "path", [], "Ancient", "path"
+        self.decision, self.offered, self.room, self.back = "ancient", [], "Ancient", "path"
+        self.rerollable, self.reroll_kw = False, {}  # Driftwood: the combat card reward, once
         self.done, self.cleared, self.steps, self.acts_cleared = False, False, 0, 0
         self.used: Counter = Counter()  # potion uses this run, by id
         self.choice_log: list = []  # (source, picked, options) of every card prompt in this run's fights
@@ -171,6 +195,7 @@ class RunPolicyEnv(gym.Env):
 
     def _advance(self) -> None:
         """The next queued reward is the decision, else back to where the rewards started."""
+        self.rerollable = False  # only the first card reward of a fight can be rerolled
         reward = self.run.next_reward()
         if reward is None:
             self.decision = self.back
@@ -178,8 +203,8 @@ class RunPolicyEnv(gym.Env):
             self.offered, self.decision = reward[1], "pick"
         elif reward[0] == "potion":
             self.decision = "potion"
-        else:  # ponytail: a ("deck", ...) or ("bundle", None) prompt has no decision until plan 2c task 5; it is skipped (Dolly's Mirror from a shop)
-            self._advance()
+        elif reward[0] == "deck":
+            self.decision = "deck"
 
     def after_fight(self, won: bool) -> tuple[float, bool]:
         """Reward and done after a fight; on a win, the card offer becomes the next decision."""
@@ -195,7 +220,8 @@ class RunPolicyEnv(gym.Env):
                 return reward, True
             self.acts_cleared += 1
             self.run.next_act()
-        self.offered, self.decision, self.back = offered, "pick", "path"
+        self.offered, self.decision, self.back = offered, "pick", "ancient" if self.run.ancient else "path"
+        self.rerollable, self.reroll_kw = True, {"elite": self.room == "Elite", "boss": self.room == "Boss"}
         return reward, False
 
     def play(self, encounter: str) -> bool:
@@ -234,8 +260,24 @@ class RunPolicyEnv(gym.Env):
                 reward = FLOOR_REWARD
             else:
                 reward, _ = self.after_fight(self.play(encounter))
+        elif self.decision == "ancient":
+            self.run.choose_ancient(a - ANCIENT)
+            self.back = "path"
+            self._advance()
+        elif self.decision == "deck":
+            self.run.deck_pick(CARD_IDS[a - REMOVE])
+            if self.run.hp <= 0:  # Precarious Shears lands when its prompt closes
+                self.done = True
+            elif self.run.deck_prompt is None:
+                self._advance()
+        elif self.decision == "pick" and a == PICK_REROLL:
+            self.offered, self.rerollable = self.run.reroll(**self.reroll_kw), False
         elif self.decision == "pick":
-            if a - PICK < 3:
+            if a == PICK_SACRIFICE:
+                self.run.sacrifice()
+            elif a == PICK_4:
+                self.run.add_card(self.offered[3])
+            elif a - PICK < 3:
                 self.run.add_card(self.offered[a - PICK])
             self._advance()
         elif self.decision == "potion":
@@ -245,7 +287,9 @@ class RunPolicyEnv(gym.Env):
                 self.run.take_potion(potion_take_slot(a))
             self._advance()
         elif self.decision == "rest":
-            if a >= SMITH:
+            if a == REST_KINDLE:
+                self.run.rest("KINDLE")
+            elif a >= SMITH:
                 self.run.rest("SMITH", CARD_IDS[a - SMITH])
             else:
                 self.run.rest(REST_OPTIONS[a - REST])
@@ -297,9 +341,11 @@ class RunPolicyEnv(gym.Env):
                 m[drink_action(i)] = (p == "BLOOD_POTION" and run.hp < run.max_hp) or p == "FRUIT_JUICE" or (
                     p == "ENTROPIC_BREW" and None in run.potions[:i] + run.potions[i + 1:])
         elif self.decision == "pick":
-            for i, c in enumerate(self.offered):
+            for i, c in enumerate(self.offered[:3]):
                 m[PICK + i] = c in CARDS
+            m[PICK_4] = len(self.offered) > 3 and self.offered[3] in CARDS
             m[PICK + 3] = True
+            m[PICK_REROLL], m[PICK_SACRIFICE] = self._can_reroll(), "PAELS_WING" in run.relics
         elif self.decision == "shop":
             s = run.shop
             for i, (c, p) in enumerate(zip(s.cards, s.prices)):
@@ -307,20 +353,26 @@ class RunPolicyEnv(gym.Env):
                 m[a] = c in CARDS and base_id(c) not in NOT_BUYABLE and run.gold >= run.price(p)
             m[SHOP_REMOVE] = not s.removal_used and run.gold >= run.price(s.removal_price)
             for k, (p, price) in enumerate(zip(s.potions, s.potion_prices)):
-                m[SHOP_POTION + k] = p in USABLE and run.gold >= run.price(price) and None in run.potions
+                m[SHOP_POTION + k] = p in USABLE and run.gold >= run.price(price) and None in run.potions and "SOZU" not in run.relics
             for k, (r, price) in enumerate(zip(s.relics, s.relic_prices)):
                 m[SHOP_RELIC + k] = r in RELICS and run.gold >= run.price(price)
             m[SHOP_LEAVE] = True
         elif self.decision == "potion":
             for i in range(len(run.potions)):
-                m[potion_take_action(i)] = True
+                m[potion_take_action(i)] = "SOZU" not in run.relics
             m[POTION_SKIP] = True
+        elif self.decision == "ancient":
+            m[ANCIENT:ANCIENT + 3] = True
+        elif self.decision == "deck":  # never empty: a prompt with nothing eligible doesn't open
+            for c in run.deck_choices():
+                m[REMOVE + CARD_INDEX[c]] = True
         elif self.decision == "event":
             m[EVENT:EVENT + EVENT_OPTIONS] = True
         elif self.decision == "rest":
             options = run.rest_options()
             for k, o in enumerate(REST_OPTIONS):
                 m[REST + k] = o in options
+            m[REST_KINDLE] = "KINDLE" in options
             if "SMITH" in options:
                 for c in set(run.deck) & UPGRADABLE:  # base ids with an un-upgraded copy
                     m[SMITH + CARD_INDEX[c]] = True
@@ -328,6 +380,28 @@ class RunPolicyEnv(gym.Env):
             for c in set(run.deck):  # no cancel: shop -> remove -> cancel would let a deterministic policy loop
                 m[REMOVE + CARD_INDEX[base_id(c)]] = True
         return m
+
+    def _can_reroll(self) -> bool:
+        return self.decision == "pick" and self.rerollable and "DRIFTWOOD" in self.run.relics
+
+    def _ancient_obs(self) -> list[float]:
+        run, ancient, deck = self.run, self.decision == "ancient", self.decision == "deck"
+        opts = np.zeros((3, len(RELIC_IDS)))
+        if ancient:
+            for i, r in enumerate(run.ancient_opts):
+                if r in RELIC_INDEX:  # an inert relic reads as zeros
+                    opts[i, RELIC_INDEX[r]] = 1
+        kind, left = run.deck_prompt if deck else ("", 0)
+        kind = "transform" if kind == "transform+" else kind
+        fourth = np.zeros(len(CARD_IDS) + 1)
+        if self.decision == "pick" and len(self.offered) > 3 and self.offered[3] in CARDS:
+            fourth[CARD_INDEX[base_id(self.offered[3])]], fourth[-1] = 1, is_upgraded(self.offered[3])
+        return ([float(ancient)] + [float(ancient and run.ancient == a) for a in ANCIENTS] + list(opts.ravel())
+                + [float(deck)] + [float(kind == k) for k in DECK_KINDS] + [min(left / 5, 1.0)] + list(fourth)
+                + [float(self._can_reroll()), float(self.decision == "pick" and "PAELS_WING" in run.relics),
+                   run.relic_state.get("kindle", 0) / 5]
+                + [float(p == pid) for p in run.potions[MAX_POTION_SLOTS:] for pid in POTION_IDS]
+                + [0.0] * ((POTION_CAP - max(len(run.potions), MAX_POTION_SLOTS)) * len(POTION_IDS)))
 
     def _obs(self) -> np.ndarray:
         run = self.run
@@ -377,7 +451,7 @@ class RunPolicyEnv(gym.Env):
                     shop_p[k, POTION_INDEX[p]], shop_p[k, -2] = 1, run.price(price) / 100
                     shop_p[k, -1] = run.gold >= run.price(price) and None in run.potions
         potion_obs = [float(self.decision == "potion")] + own + drop + list(shop_p.ravel())
-        belt = [float(p == pid) for p in run.potions[POTION_SLOTS:] for pid in POTION_IDS]
+        belt = [float(p == pid) for p in run.potions[POTION_SLOTS:MAX_POTION_SLOTS] for pid in POTION_IDS]
         belt += [0.0] * ((MAX_POTION_SLOTS - len(run.potions)) * len(POTION_IDS))
         held = [float(r in run.relics) for r in RELIC_IDS]
         shop_r = np.zeros((SHOP_RELICS, SHOP_RELIC_FEATURES))
@@ -404,7 +478,7 @@ class RunPolicyEnv(gym.Env):
                 upgraded[CARD_INDEX[base_id(c)]] += 0.5
         return np.concatenate([head, np.minimum(deck, 10), boss, slots.ravel(), removal, grid.ravel(),
                                potion_obs, belt, held, shop_r.ravel(), event_obs, [float(getattr(run, "act", 0))],
-                               rest, np.minimum(upgraded, 10), slot_up, cless.ravel()]).astype(np.float32)
+                               rest, np.minimum(upgraded, 10), slot_up, cless.ravel(), self._ancient_obs()]).astype(np.float32)
 
 
 def run_maps() -> tuple[list[int], list[int]]:

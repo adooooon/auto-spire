@@ -34,7 +34,7 @@ from client import AutoSpireClient
 from grow import insert_map
 from sim.cards import CARDS, CHOICE_CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, COMMONS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, is_upgraded, starter_deck, upgrade
 from sim.engine import ENEMY_PW, HIVE_ENCOUNTERS, MONSTERS, SimLoopError
-from sim.potions import MAX_POTION_SLOTS, POTION_IDS, POTION_SLOTS, USABLE
+from sim.potions import MAX_POTION_SLOTS, POTION_CAP, POTION_IDS, POTION_SLOTS, USABLE
 from sim.relics import COMBAT_RELICS, RELIC_IDS, RELIC_POOL
 
 MAX_HAND = 10
@@ -100,8 +100,11 @@ POTION_PROMPTS = ("ATTACK_POTION", "SKILL_POTION", "POWER_POTION", "COLORLESS_PO
                   "TOUCH_OF_INSANITY", "DROPLET_OF_PRECOGNITION", "LIQUID_MEMORIES",
                   "TOOLBOX", "GAMBLING_CHIP")  # plan 2c: the relics whose turn-1 prompts open before the first card
 POTION_PROMPT_FEATURES = len(POTION_PROMPTS) + 1 + len(CARD_IDS)
+# Appended last (plan 2c): the counters of the run-level relics a fight carries (Pumpkin Candle's Kindle), potion slots 5-9.
+NEW_COUNTERS = (("kindle", 5),)
+RELIC_2C_FEATURES = len(NEW_COUNTERS) + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS)
 OBS_DIM = (MAX_HAND * CARD_FEATURES + PLAYER_FEATURES + PILE_FEATURES + MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES
-           + RELIC_FEATURES + CHOICE_FEATURES + UPGRADE_FEATURES + PROMPT_FEATURES + POTION_PROMPT_FEATURES)
+           + RELIC_FEATURES + CHOICE_FEATURES + UPGRADE_FEATURES + PROMPT_FEATURES + POTION_PROMPT_FEATURES + RELIC_2C_FEATURES)
 POTION_ACTION = END_TURN + 1  # potion actions come after END_TURN, so old action indices are unchanged
 # Card prompts: pick hand slot i, or a discard-pile card by id. Appended after the potion block.
 CHOOSE_HAND = POTION_ACTION + MAX_POTION_SLOTS * MAX_ENEMIES  # slots 3-4 extend the potion block
@@ -110,7 +113,20 @@ CHOOSE_GENERATED = CHOOSE_DISCARD + len(CARD_IDS)  # the colorless prompts, appe
 CHOOSE_SKIP = CHOOSE_GENERATED + GENERATED_OPTIONS
 CHOOSE_DRAW = CHOOSE_SKIP + 1
 CHOOSE_DONE = CHOOSE_DRAW + len(CARD_IDS)
-N_ACTIONS = CHOOSE_DONE + 1
+POTION_ACTION_2 = CHOOSE_DONE + 1  # potion slots 5-9, appended last (plan 2c)
+N_ACTIONS = POTION_ACTION_2 + (POTION_CAP - MAX_POTION_SLOTS) * MAX_ENEMIES
+
+
+def potion_action(slot: int, target: int = 0) -> int:
+    base = POTION_ACTION + slot * MAX_ENEMIES if slot < MAX_POTION_SLOTS else POTION_ACTION_2 + (slot - MAX_POTION_SLOTS) * MAX_ENEMIES
+    return base + target
+
+
+def potion_slot_target(action: int) -> tuple[int, int]:
+    if action >= POTION_ACTION_2:
+        slot, target = divmod(action - POTION_ACTION_2, MAX_ENEMIES)
+        return slot + MAX_POTION_SLOTS, target
+    return divmod(action - POTION_ACTION, MAX_ENEMIES)
 # ponytail: a fight-level reward can't see that a potion saved now helps a later fight, so each use
 # costs this much HP's worth (x hp_weight). Tune from run.py's potions_used / held_at_death numbers.
 POTION_COST_HP = 5
@@ -299,6 +315,8 @@ def _encode(combat: dict) -> np.ndarray:
     drawn = {base_id(c) for c in choice.get("options") or []} if choice.get("kind") == "draw" else set()
     choice_feats += [float(cid in drawn) for cid in CARD_IDS]
 
+    choice_feats += [ctr.get(k, 0) / n for k, n in NEW_COUNTERS]
+    choice_feats += [float(i < len(slots) and slots[i] == pid) for i in range(MAX_POTION_SLOTS, POTION_CAP) for pid in POTION_IDS]
     return np.array(hand_feats + player_feats + pile_feats + enemy_feats + potion_feats + relic_feats + choice_feats,
                     dtype=np.float32)
 
@@ -405,6 +423,8 @@ class STS2CombatEnv(gym.Env):
             used_potion = False
             if action == CHOOSE_DONE:
                 result = self.client.exec("choose_done")
+            elif action >= POTION_ACTION_2:
+                result, used_potion = self._potion(prev, int(action))
             elif action >= CHOOSE_DRAW:
                 result = self.client.exec(f"choose_draw {CARD_IDS[int(action) - CHOOSE_DRAW]}")
             elif action == CHOOSE_SKIP:
@@ -428,17 +448,7 @@ class STS2CombatEnv(gym.Env):
             elif action == END_TURN:
                 result = self.client.end_turn()
             else:
-                pslot, slot = divmod(int(action) - POTION_ACTION, MAX_ENEMIES)
-                potions = prev.get("potionSlots") or []
-                pid = potions[pslot] if pslot < len(potions) else None
-                enemies = _living(prev)
-                if USABLE.get(pid) == "enemy" and slot < len(enemies):
-                    result = self.client.exec(f"potion {pslot} {enemies[slot]['combatId']}")
-                elif pid in USABLE and USABLE[pid] not in ("enemy", "auto") and slot == 0:
-                    result = self.client.exec(f"potion {pslot}")
-                else:
-                    result = {"error": "invalid_potion"}
-                used_potion = "error" not in result
+                result, used_potion = self._potion(prev, int(action))
             invalid = "error" in result
 
             # Poll until it's the player's turn to act again, or combat has
@@ -501,6 +511,19 @@ class STS2CombatEnv(gym.Env):
         info = {"invalid_action": invalid, "won": won, "player_hp": player_hp}
         return obs, reward, terminated, truncated, info
 
+    def _potion(self, prev: dict, action: int) -> tuple[dict, bool]:
+        pslot, slot = potion_slot_target(action)
+        potions = prev.get("potionSlots") or []
+        pid = potions[pslot] if pslot < len(potions) else None
+        enemies = _living(prev)
+        if USABLE.get(pid) == "enemy" and slot < len(enemies):
+            result = self.client.exec(f"potion {pslot} {enemies[slot]['combatId']}")
+        elif pid in USABLE and USABLE[pid] not in ("enemy", "auto") and slot == 0:
+            result = self.client.exec(f"potion {pslot}")
+        else:
+            result = {"error": "invalid_potion"}
+        return result, "error" not in result
+
     def action_masks(self) -> np.ndarray:
         """For sb3-contrib MaskablePPO: playable hand cards x living enemy slots
         (slot 0 only for cards that don't pick a target) + end turn (always legal).
@@ -537,9 +560,9 @@ class STS2CombatEnv(gym.Env):
             if c["canPlay"] and c["id"] in CARDS and (not _asks(c) or "simRelics" in self._combat):
                 slots = n_enemies if c["targetType"] == "AnyEnemy" else 1
                 mask[i * MAX_ENEMIES:i * MAX_ENEMIES + max(slots, 1)] = True
-        for i, pid in enumerate((self._combat.get("potionSlots") or [])[:MAX_POTION_SLOTS]):
+        for i, pid in enumerate((self._combat.get("potionSlots") or [])[:POTION_CAP]):
             if pid in USABLE and USABLE[pid] != "auto":  # unmodeled potions and Fairy in a Bottle stay masked
                 slots = n_enemies if USABLE[pid] == "enemy" else 1
-                mask[POTION_ACTION + i * MAX_ENEMIES:POTION_ACTION + i * MAX_ENEMIES + slots] = True
+                mask[potion_action(i):potion_action(i) + slots] = True
         mask[END_TURN] = True
         return mask

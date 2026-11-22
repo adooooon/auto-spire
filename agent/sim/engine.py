@@ -32,7 +32,7 @@ import random
 from dataclasses import dataclass, field
 
 from .cards import CARDS, COLORLESS_GENERATED, GENERATED, UPGRADABLE, DeckCard, base_id, card_to_dict, is_upgraded, starter_deck, upgrade
-from .potions import MAX_POTION_SLOTS, POTION_SLOTS, USABLE, random_potion
+from .potions import POTION_SLOTS, USABLE, random_potion
 
 PLAYER_MAX_HP = 80
 PLAYER_MAX_ENERGY = 3
@@ -2895,7 +2895,8 @@ class SimClient:
         self._deck = list(deck)
 
     def set_potions(self, potions: list) -> None:
-        n = MAX_POTION_SLOTS if "POTION_BELT" in self._combat.relics else POTION_SLOTS
+        held = self._combat.relics
+        n = POTION_SLOTS + 2 * ("POTION_BELT" in held) + ("PHIAL_HOLSTER" in held) + 4 * ("ALCHEMICAL_COFFER" in held)
         self._combat.potions = (list(potions) + [None] * n)[:n]
 
     def set_relics(self, relics: set[str], state: dict[str, int]) -> None:

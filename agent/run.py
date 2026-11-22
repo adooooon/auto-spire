@@ -28,7 +28,7 @@ from sb3_contrib import MaskablePPO
 
 from env import BOSS_ENCOUNTERS, ELITE_ENCOUNTERS, NORMAL_ENCOUNTERS, WEAK_ENCOUNTERS, STS2CombatEnv
 from picker import RarityOdds, offer, pick, play_fight
-from run_env import (CARD_INDEX, EVENT, PATH, PICK, POTION_SKIP, REMOVE, REST, SHOP_LEAVE, SHOP_REMOVE, SMITH, RandomCombat, take_fight_results,
+from run_env import (ANCIENT, CARD_INDEX, EVENT, PATH, PICK, POTION_SKIP, REMOVE, REST, SHOP_LEAVE, SHOP_REMOVE, SMITH, RandomCombat, take_fight_results,
                      RunPolicyEnv, potion_take_action)
 from choice_test import is_good, is_junk
 from sim.cards import CARDS, CHOICE_CARDS, UPGRADABLE, starter_deck
@@ -180,6 +180,10 @@ def baseline_action(env: RunPolicyEnv, rng: random.Random, n: int) -> int:
     """The pre-run-policy way to play: random path, MC card picks, remove a Strike when affordable; at a rest site
     Heal below half HP, else Smith the first upgradable non-basic card, else Heal."""
     mask = env.action_masks()
+    if env.decision == "ancient":  # the first option; the baseline predates Neow
+        return ANCIENT
+    if env.decision == "deck":
+        return REMOVE + CARD_INDEX[env.run.deck_choices()[0]]
     if env.decision == "path":
         return int(rng.choice(np.flatnonzero(mask[PATH:PATH + COLS]))) + PATH
     if env.decision == "pick":

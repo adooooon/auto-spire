@@ -704,7 +704,7 @@ The sim runs on through the Hive, and its run ends at the Act 2 boss. Fights are
 
 - **Act 1 boss rewards** (`RewardsSet`): 100 gold, a potion roll and a card offer that's all Rare. There's no boss relic.
 - **Act change** (`RunManager.EnterAct`): a new map, encounter queue and event pool. Deck, relics, potions, gold, and the card-rarity and potion odds carry over.
-- **Ancient:** the first room of the new act heals to full (A0) and offers a relic. The sim skips the offer, and live play picks with the Neow rule in `live.py`.
+- **Ancient:** the first room of the new act heals to full (A0) and offers a relic, rolled as in "Relics, Neow and Ancients" below.
 - **Map:** `Hive.BaseNumberOfRooms` is 14, so the boss is on row 15. Rest sites are N(6,1)∈[6,7] and "?" rooms one fewer than Act 1.
 - **Encounters:** 2 weak, then regular ones.
   - Weak: Bowlbugs, Exoskeletons, Thieving Hopper, Tunneler.
@@ -716,6 +716,29 @@ The sim runs on through the Hive, and its run ends at the Act 2 boss. Fights are
 - **Thieving Hopper** steals only cards that are in the deck. A generated card has no `DeckVersion`, so it's never taken.
 - **Events:** 26 can appear (`HIVE_EVENT_ALLOWED` in `agent/sim/events.py`). Only Slippery Bridge is modeled, and the rest are empty rooms in the sim.
 - **Sim shortcut:** `IsAllowed` conditions that need state the sim lacks, such as Ranwid's relics or Fake Merchant, always count as true.
+
+## Relics, Neow and Ancients
+
+Neow (Act 1) and Act 2's Ancient each offer 3 relics, all of `RelicRarity.Ancient`. None of them can come from a bag (treasure, elite, shop, Dig). The rules are in `agent/sim/relics.py` (`neow_options`, `ancient_options`) and `agent/sim/act.py` (`Run.ancient`, `choose_ancient`, `obtain`).
+
+- **Own rng:** `EventModel.BeginEvent` seeds each Ancient's options with `Rng(seed + playerSlot + hash(id))`. The options never draw from the run's rng, so a seed's map and encounters don't change, and one seed always gets the same Neow.
+- **Neow** (`Neow.GenerateInitialOptions`):
+  1. The curse is `NextItem` of 8: Cursed Pearl, Hefty Tablet, Large Capsule, Leafy Poultice, Neow's Bones, Precarious Shears, Silken Tress, Silver Crucible. It is always the 3rd option.
+  2. The positives are 14, minus the curse's partner (Cursed Pearl: Golden Pearl; Hefty Tablet: Arcane Scroll; Leafy Poultice: New Leaf; Precarious Shears: Precise Scissors), minus Massive Scroll (never allowed in single player).
+  3. Unless the curse is Large Capsule, a `NextBool` adds Lava Rock or Small Capsule. Then a `NextBool` adds Nutritious Oyster or Stone Humidifier, and one adds Neow's Talisman or Pomander.
+  4. `UnstableShuffle`, take 2.
+- **Act 2's Ancient** (`RunManager.GenerateRooms`, the last `UpFront` call of Act 2's rooms): Darv joins the list with probability 1/2, then `NextItem` of Orobas, Pael, Tezcatara (+ Darv). Darv is 1/8, each of the others 7/24.
+- **Orobas:** the first option is `NextItem` of Electric Shrymp, Glass Eye, Sand Castle and one of Prismatic Gem (1/3) or Sea Glass. The second is Alchemical Coffer, Driftwood or Radiant Pearl. The third is Touch of Orobas, plus Archaic Tooth only when the deck holds Bash.
+- **Pael:** Pael's Flesh, Horn or Tears; then Pael's Wing, plus Pael's Claw with 3 or more Defends and Pael's Tooth with 5 or more removable cards, each twice and Pael's Growth once; then Pael's Eye or Blood, plus Pael's Legion without an event pet.
+- **Tezcatara:** Very Hot Cocoa or Yummy Cookie, plus Nutritious Soup with a basic Strike; Biiig Hug, Storybook or Toasty Mittens; Golden Compass, Pumpkin Candle, Toy Box or Seal of Gold.
+- **Darv:** one relic from each set that passes (Astrolabe, Black Star, Calling Bell, Empty Cage, Pandora's Box, Runic Pyramid, Snecko Eye, and Ectoplasm or Sozu in Act 2; Philosopher's Stone and Velvet Choker are Act 3's), `UnstableShuffle`, then a `NextBool` for the first 2 plus Dusty Tome (a Corruption+ for Ironclad) or the first 3.
+- **Deck prompts:** relics that ask for cards open one prompt of a kind and a count: remove (Precise Scissors 1, Empty Cage 2, Precarious Shears 2, Biiig Hug 4), upgrade (Pomander 1), transform (New Leaf 1), transform and upgrade (Astrolabe 3), clone (Dolly's Mirror 1), store (Pael's Tooth 5, one comes back upgraded after each fight). A prompt takes what qualifies and ends when nothing else does. Eternal cards (Greed, Curse of the Bell) are never offered for removal or transform. Precarious Shears deals its 16 damage when its prompt closes. A transform result is a random card of the card's own pool (never the same card).
+- **Card rewards:** Driftwood lets a combat card reward be rerolled once, into a fresh offer made the same way (`CardReward.Reroll`). Pael's Wing lets a card reward be sacrificed instead of taken; every 2nd gives a bag relic. A reward can show only 2 alternatives besides the cards (Skip counts as one). Lasting Candy adds a Power to every 2nd combat's offers.
+- **Potion slots:** 3, plus Potion Belt 2, Phial Holster 1 and Alchemical Coffer 4, so up to 10. Sozu blocks every potion gain (rewards, shops, Petrified Toad's rock).
+- **Left out** (`INERT_RELICS`: offered and held, but they do nothing, so a pick is never better than in the game). Each lacks one system:
+  - Enchantments: Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw, Pael's Growth, Nutritious Soup.
+  - Multi-option rests: Miniature Tent. Other characters' card pools: Kaleidoscope, Sea Glass. Free travel: Winged Boots. Extra turns: Pael's Eye. Pets: Pael's Legion. Map changes: Golden Compass. Wax relics: Toy Box.
+- **Partly modeled:** Silken Tress loses all gold but its Glam is left out. Prismatic Gem gives its energy but not its extra card pools. Scroll Boxes takes a random one of its 2 bundles instead of asking. Orobas's "other character" draw is a placeholder (the draw is made, the character isn't used).
 
 ## File structure
 

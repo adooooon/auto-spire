@@ -3,9 +3,9 @@ from env import END_TURN, STS2CombatEnv
 from env import N_ACTIONS as COMBAT_ACTIONS, OBS_DIM as COMBAT_OBS, POTION_ACTION, MAX_ENEMIES, _encode, random_relics
 from sim.relics import COMBAT_RELICS, RELIC_IDS
 from sim.potions import POTION_IDS
-assert COMBAT_OBS == 3559 + 19 * 17 + 6 + (len(RELIC_IDS) - 108) + 2 and COMBAT_ACTIONS == 402 + 2 * 19  # plan 2c task 1: +19 card ids (12 curses, 5 Ancient cards, Luminesce, Soot: 17 obs, 2 actions each) and Shaped Rock (+1 potion id: 5 slots + 1 = 6 obs). Before that: 3474 -> 3559 and 392 -> 402 in plan 2b task 4: +5 status card ids (Beckon, Burn, Debris, Wither, Void), 17 per card one-hot, +10 actions for the 2 card prompts. 3321 -> 3474 in plan 2b task 3: + the potion prompt block (9 sources, picks left, 143 draw options). 3302 -> 3321 in plan 2b task 2: +7 player powers, +2 enemy powers x 6 slots. 48 potion ids (was 12): +5 slots x 36. + the colorless prompts (3 kinds, 3 generated one-hots, 7 sources; 3 + 1 + 143 + 1 actions), + the upgrade prompt and True Grit / Armaments as its sources, + 53 colorless cards, RetainHandPower and the 14 colorless powers
-from env import CHOICE_FEATURES, POTION_FEATURES, POTION_PROMPT_FEATURES, PROMPT_FEATURES, RELIC_FEATURES, UPGRADE_FEATURES
-POT0 = COMBAT_OBS - POTION_PROMPT_FEATURES - PROMPT_FEATURES - UPGRADE_FEATURES - CHOICE_FEATURES - RELIC_FEATURES  # where the relic block starts
+assert COMBAT_OBS == 3559 + 19 * 17 + 6 + (len(RELIC_IDS) - 108) + 2 + 1 + 5 * len(POTION_IDS) and COMBAT_ACTIONS == 402 + 2 * 19 + 5 * MAX_ENEMIES  # plan 2c task 5: Kindle counter + potion slots 5-9 (obs, actions) appended last; plan 2c task 1: +19 card ids (12 curses, 5 Ancient cards, Luminesce, Soot: 17 obs, 2 actions each) and Shaped Rock (+1 potion id: 5 slots + 1 = 6 obs). Before that: 3474 -> 3559 and 392 -> 402 in plan 2b task 4: +5 status card ids (Beckon, Burn, Debris, Wither, Void), 17 per card one-hot, +10 actions for the 2 card prompts. 3321 -> 3474 in plan 2b task 3: + the potion prompt block (9 sources, picks left, 143 draw options). 3302 -> 3321 in plan 2b task 2: +7 player powers, +2 enemy powers x 6 slots. 48 potion ids (was 12): +5 slots x 36. + the colorless prompts (3 kinds, 3 generated one-hots, 7 sources; 3 + 1 + 143 + 1 actions), + the upgrade prompt and True Grit / Armaments as its sources, + 53 colorless cards, RetainHandPower and the 14 colorless powers
+from env import CHOICE_FEATURES, RELIC_2C_FEATURES, POTION_FEATURES, POTION_PROMPT_FEATURES, PROMPT_FEATURES, RELIC_FEATURES, UPGRADE_FEATURES
+POT0 = COMBAT_OBS - POTION_PROMPT_FEATURES - PROMPT_FEATURES - UPGRADE_FEATURES - CHOICE_FEATURES - RELIC_FEATURES - RELIC_2C_FEATURES  # where the relic block starts
 from sim.engine import SimClient, SimLoopError
 
 # Review focus 1: a sim infinite loop ends the episode as aborted instead of hanging or raising.
@@ -54,13 +54,24 @@ for i in range(5000):
     seen |= r
 assert seen == COMBAT_RELICS and {0, 6} <= sizes
 
-from run_env import CARD_INDEX, COLORLESS_OBS, SHOP_COLORLESS_ACTION, EVENT_OBS, N_ACTIONS, OBS_DIM, PICK, REMOVE, SHOP, SHOP_LEAVE, SHOP_REMOVE, UPGRADE_OBS, RunPolicyEnv
+from run_env import CARD_INDEX, COLORLESS_OBS, SHOP_COLORLESS_ACTION, EVENT_OBS, N_ACTIONS, OBS_DIM, PICK, REMOVE, SHOP, SHOP_LEAVE, SHOP_REMOVE, UPGRADE_OBS
+from run_env import RunPolicyEnv as _RealEnv
+
+
+class RunPolicyEnv(_RealEnv):
+    """Starts at the first path decision (Neow already skipped): the tests below predate the Ancient decision. Plan 2c task 5's tests use _RealEnv."""
+
+    def reset(self, **kw):
+        out = super().reset(**kw)
+        self.run.ancient, self.decision = None, "path"
+        return self._obs(), out[1]
 from sim.act import Shop
 
 from run_env import SHOP_RELIC, potion_take_action, drink_action, POTION_TAKE_2, DRINK_2
 
 from sim.act import SHOP_RELICS as _SR  # noqa: E402
-assert N_ACTIONS == 339 + 2 * 19 and OBS_DIM == 2067 + 324 + COLORLESS_OBS + 8 * 19 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR) == 2067 + 324 + 2 * (len(CARD_INDEX) + 3) + 8 * 19 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR)  # plan 2c task 1: +19 card ids (2 actions, 8 obs + 2 colorless each), +1 potion id (9 obs). Before that: plan 2b task 4: +5 status card ids: +10 actions, +40 obs (329 / 2027 before). 48 potion ids (was 12): +36 per one-hot, 9 of them in the run obs (3 slots, drop, 3 shop, 2 belt slots), 5 in the combat. colorless shop slots: +2 actions, 2 x (card one-hot + price, affordable, upgraded) obs. +53 colorless card ids (was 221 / 1603). Act 2: 3 more bosses, an act flag, 2 more card ids; Armaments adds 1 action, 7 obs;  11 relics modeled in Task 4: +11 relic obs in the combat env, +44 in the run env; rest: 3 + 90 actions, 5 + 90 + 5 obs
+from run_env import ANCIENT, ANCIENT_OBS  # noqa: E402
+assert N_ACTIONS == 339 + 2 * 19 + 17 and OBS_DIM - ANCIENT_OBS == 2067 + 324 + COLORLESS_OBS + 8 * 19 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR) == 2067 + 324 + 2 * (len(CARD_INDEX) + 3) + 8 * 19 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR)  # plan 2c task 1: +19 card ids (2 actions, 8 obs + 2 colorless each), +1 potion id (9 obs). Before that: plan 2b task 4: +5 status card ids: +10 actions, +40 obs (329 / 2027 before). 48 potion ids (was 12): +36 per one-hot, 9 of them in the run obs (3 slots, drop, 3 shop, 2 belt slots), 5 in the combat. colorless shop slots: +2 actions, 2 x (card one-hot + price, affordable, upgraded) obs. +53 colorless card ids (was 221 / 1603). Act 2: 3 more bosses, an act flag, 2 more card ids; Armaments adds 1 action, 7 obs;  11 relics modeled in Task 4: +11 relic obs in the combat env, +44 in the run env; rest: 3 + 90 actions, 5 + 90 + 5 obs
 
 # Smoke: random run decisions + random combat. Masks never empty, obs in bounds, every run ends.
 renv, rng, floors = RunPolicyEnv(), np.random.default_rng(0), []
@@ -172,7 +183,7 @@ from sim.potions import POTION_IDS
 
 cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=1), heal=False, episodes_per_restart=10**9)
 cenv._episode_count = 1
-assert cenv.action_space.n == COMBAT_ACTIONS == 402 + 2 * 19 and COMBAT_OBS == 3559 + 19 * 17 + 6 + (len(RELIC_IDS) - 108) + 2
+assert cenv.action_space.n == COMBAT_ACTIONS == 402 + 2 * 19 + 5 * MAX_ENEMIES and COMBAT_OBS == 3559 + 19 * 17 + 6 + (len(RELIC_IDS) - 108) + 2 + 1 + 5 * len(POTION_IDS)
 # Review focus 1: live play (no potionSlots in /combat) never offers a potion.
 cenv._combat = {"player": {"hand": []}, "enemies": [{"isAlive": True, "combatId": 1}, {"isAlive": True, "combatId": 2}]}
 assert not cenv.action_masks()[POTION_ACTION:].any()
@@ -276,7 +287,7 @@ assert renv.run.gold == 10 and renv.run.relics == {"MEMBERSHIP_CARD"}
 renv.run.gold = 60
 assert renv.action_masks()[SHOP_RELIC + 2]  # 120 -> 60: affordable only at half price
 o = renv._obs()
-base = (OBS_DIM - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS - 3 * (len(RELIC_IDS) + 2)
+base = (OBS_DIM - ANCIENT_OBS - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS - 3 * (len(RELIC_IDS) + 2)
 assert abs(o[base + 2 * (len(RELIC_IDS) + 2) + len(RELIC_IDS)] - 0.6) < 1e-6
 assert not o[base:base + len(RELIC_IDS)].any() and o[base + len(RELIC_IDS)] > 0  # unmodeled: no one-hot, price shown
 assert o[base - len(RELIC_IDS) + RELIC_IDS.index("MEMBERSHIP_CARD")] == 1
@@ -348,13 +359,14 @@ before = renv._obs()
 renv.run.obtain("POTION_BELT", "elite")
 after = renv._obs()
 assert after.shape == (OBS_DIM,)
-cut = (OBS_DIM - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS - (2 * len(POTION_IDS) + len(RELIC_IDS) + 3 * (len(RELIC_IDS) + 2))
+cut = (OBS_DIM - ANCIENT_OBS - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS - (2 * len(POTION_IDS) + len(RELIC_IDS) + 3 * (len(RELIC_IDS) + 2))
 assert (after[:cut] == before[:cut]).all()
 
 # MapRunModeEnv takes Hand of Greed's gold after a fight too: the same fight with and without it differs by that gold.
 after = []
 for greed in (0, 25):
     menv = MapRunModeEnv(run_model=None)
+    menv.run_model = RandomCombat(np.random.default_rng(0))  # the same Neow pick both times
     menv.reset(seed=5)
     c = menv.client._combat
     c.gold_gained = greed
@@ -419,7 +431,7 @@ print("run env checks ok")
 
 # --- events ---------------------------------------------------------------------------------------------
 from run_env import EVENT, EVENT_OBS, PATH, REST
-E0 = (OBS_DIM - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS  # where the event block starts
+E0 = (OBS_DIM - ANCIENT_OBS - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS  # where the event block starts
 from sim.events import EVENT_OPTIONS, MODELED_EVENTS
 
 assert REST == EVENT + EVENT_OPTIONS == 186 + 19 and EVENT_OBS == 1 + 5 + 6 + len(CARD_INDEX)
@@ -518,7 +530,7 @@ assert len(fx["combat"]) >= 40 and sum(bool(c.get("choice")) for c, _ in fx["com
 for c, old in fx["combat"]:
     new_obs = _encode(c)
     assert np.array_equal(new_obs[obs_map], old)
-    assert not np.delete(new_obs, obs_map)[:-POTION_PROMPT_FEATURES].any()
+    assert not np.delete(new_obs, obs_map)[:-POTION_PROMPT_FEATURES - RELIC_2C_FEATURES].any() and not new_obs[-RELIC_2C_FEATURES:].any()
 assert len(act_map) == 392 and COMBAT_OBS == len(new_obs)  # the part 3 action count
 assert act_map[:CHOOSE_DISCARD] == list(range(CHOOSE_DISCARD)) and not {CHOOSE_DISCARD + CARD_IDS.index(c) for c in NEW_CARDS} & set(act_map)
 
@@ -542,7 +554,7 @@ env.step(0)
 m = env.action_masks()
 assert m.nonzero()[0].tolist() == [CHOOSE_HAND, CHOOSE_HAND + 1]
 obs = _encode(env._combat)
-C0 = COMBAT_OBS - POTION_PROMPT_FEATURES - PROMPT_FEATURES - UPGRADE_FEATURES - CHOICE_FEATURES  # where the prompt block starts
+C0 = COMBAT_OBS - RELIC_2C_FEATURES - POTION_PROMPT_FEATURES - PROMPT_FEATURES - UPGRADE_FEATURES - CHOICE_FEATURES  # where the prompt block starts
 U0 = C0 + CHOICE_FEATURES  # the upgrade prompt block
 assert obs[C0] == 1 and obs[C0 + 2 + CHOICE_CARDS.index("BURNING_PACT")] == 1 and not obs[C0 + CHOICE_FEATURES:].any()
 env.step(CHOOSE_HAND + 1)
@@ -576,8 +588,8 @@ assert obs[C0] == 1 and obs[U0:U0 + UPGRADE_FEATURES].tolist() == [0, 1, 0]
 from env import CHOOSE_DONE, CHOOSE_DRAW, CHOOSE_GENERATED, CHOOSE_SKIP, COLORLESS_PROMPT_CARDS, N_ACTIONS as CA
 assert (CHOOSE_GENERATED, CHOOSE_SKIP, CHOOSE_DRAW, CHOOSE_DONE, CA) == \
     (CHOOSE_DISCARD + len(CARD_IDS), CHOOSE_DISCARD + len(CARD_IDS) + 3, CHOOSE_DISCARD + len(CARD_IDS) + 4,
-     CHOOSE_DISCARD + 2 * len(CARD_IDS) + 4, CHOOSE_DISCARD + 2 * len(CARD_IDS) + 5)
-Q0 = COMBAT_OBS - POTION_PROMPT_FEATURES  # the potion prompt block: source, picks left, draw options
+     CHOOSE_DISCARD + 2 * len(CARD_IDS) + 4, CHOOSE_DISCARD + 2 * len(CARD_IDS) + 5 + 5 * MAX_ENEMIES)
+Q0 = COMBAT_OBS - RELIC_2C_FEATURES - POTION_PROMPT_FEATURES  # the potion prompt block: source, picks left, draw options
 P0, NC = Q0 - PROMPT_FEATURES, len(CARD_IDS)
 SRC0 = P0 + 3 + 3 * NC
 assert PROMPT_FEATURES == 3 + 3 * NC + len(COLORLESS_PROMPT_CARDS) and "STRATAGEM" not in COLORLESS_PROMPT_CARDS
@@ -629,7 +641,7 @@ env.step(CHOOSE_HAND + 1); assert c.hand[1] != "STRIKE_IRONCLAD" and c.pending_c
 # The potion prompt block (plan 2b task 3): which potion asked, a hand_multi's picks left, a draw prompt's offered cards.
 from env import POTION_PROMPTS
 NP = len(POTION_PROMPTS)
-assert POTION_PROMPT_FEATURES == NP + 1 + NC and Q0 + POTION_PROMPT_FEATURES == COMBAT_OBS == _encode(env._combat).shape[0]
+assert POTION_PROMPT_FEATURES == NP + 1 + NC and Q0 + POTION_PROMPT_FEATURES + RELIC_2C_FEATURES == COMBAT_OBS == _encode(env._combat).shape[0]
 env, c = choice_env(["PURITY+"] + ["WOUND"] * 6)  # picks left: 5, then 0.1 less per pick
 env.step(0)
 left = []
@@ -735,8 +747,8 @@ from sim.act import SHOP_SLOTS
 from sim.cards import is_upgraded, upgrade
 from sim.relics import UPGRADE_RELICS
 
-assert REST_OPTIONS == ("HEAL", "LIFT", "DIG") and SMITH == REST + 3 and N_ACTIONS == SHOP_COLORLESS_ACTION + 2 == SMITH + len(CARD_IDS) + 2
-U0 = (OBS_DIM - COLORLESS_OBS) - UPGRADE_OBS  # rest flag, Heal/Smith/Lift/Dig available, deck upgraded counts, slot upgraded flags
+assert REST_OPTIONS == ("HEAL", "LIFT", "DIG") and SMITH == REST + 3 and ANCIENT == SHOP_COLORLESS_ACTION + 2 == SMITH + len(CARD_IDS) + 2
+U0 = (OBS_DIM - ANCIENT_OBS - COLORLESS_OBS) - UPGRADE_OBS  # rest flag, Heal/Smith/Lift/Dig available, deck upgraded counts, slot upgraded flags
 
 
 def enter_rest(env, deck, relics=()):
@@ -780,7 +792,7 @@ renv.decision, renv.run.gold, renv.run.deck = "shop", 1000, ["BASH+", "STRIKE_IR
 renv.run.shop = Shop(["ANGER+", "BASH", None, None, None], [50] * 5, 75)
 o = renv._obs()
 assert o[S0 + CARD_INDEX["ANGER"]] == 1 and o[S0 + SLOT_FEATURES - 2] == 0.5 and o[S0 + SLOT_FEATURES + CARD_INDEX["BASH"]] == 1
-assert o[-COLORLESS_OBS - len(SHOP_SLOTS):-COLORLESS_OBS].tolist() == [1, 0, 0, 0, 0] and renv.action_masks()[SHOP]
+assert o[-ANCIENT_OBS - COLORLESS_OBS - len(SHOP_SLOTS):-ANCIENT_OBS - COLORLESS_OBS].tolist() == [1, 0, 0, 0, 0] and renv.action_masks()[SHOP]
 renv.step(SHOP_REMOVE)
 assert np.flatnonzero(renv.action_masks()).tolist() == sorted(REMOVE + CARD_INDEX[c] for c in ("BASH", "STRIKE_IRONCLAD"))
 renv.step(REMOVE + CARD_INDEX["BASH"])
@@ -789,7 +801,7 @@ assert renv.run.deck == ["STRIKE_IRONCLAD"] and renv.decision == "shop"
 renv.decision, renv.offered = "pick", ["ANGER", "BASH+", "NOT_A_CARD"]
 o = renv._obs()
 assert o[S0 + CARD_INDEX["ANGER"]] == 1 and o[S0 + SLOT_FEATURES + CARD_INDEX["BASH"]] == 1
-assert o[-COLORLESS_OBS - len(SHOP_SLOTS):-COLORLESS_OBS].tolist() == [0, 1, 0, 0, 0] and renv.action_masks()[PICK + 1] and not renv.action_masks()[PICK + 2]
+assert o[-ANCIENT_OBS - COLORLESS_OBS - len(SHOP_SLOTS):-ANCIENT_OBS - COLORLESS_OBS].tolist() == [0, 1, 0, 0, 0] and renv.action_masks()[PICK + 1] and not renv.action_masks()[PICK + 2]
 renv.step(PICK + 1)
 assert renv.run.deck[-1] == "BASH+"
 
@@ -925,7 +937,7 @@ for seed in range(300):
     obs, done, trunc = renv._obs(), False, False
     while not (done or trunc):
         mask = renv.action_masks()
-        assert mask.any() and not mask[SHOP_COLORLESS_ACTION:][[c in NOT_BUYABLE for c in renv.run.shop.cards[5:]]].any() if renv.decision == "shop" else mask.any()
+        assert mask.any() and not mask[SHOP_COLORLESS_ACTION:ANCIENT][[c in NOT_BUYABLE for c in renv.run.shop.cards[5:]]].any() if renv.decision == "shop" else mask.any()
         obs, _, done, trunc, _ = renv.step(int(rng.choice(np.flatnonzero(mask))))
     assert done and not trunc, seed
 
@@ -935,7 +947,7 @@ renv.decision, renv.run.gold = "shop", 1000
 renv.run.shop = Shop(["BASH", None, None, None, None, "SPLASH", "MAYHEM"], [50] * 5 + [86, 172], 75)
 m = renv.action_masks()
 assert not m[SHOP_COLORLESS_ACTION] and m[SHOP_COLORLESS_ACTION + 1] and m[SHOP]
-o = renv._obs()[-COLORLESS_OBS:].reshape(2, -1)
+o = renv._obs()[-ANCIENT_OBS - COLORLESS_OBS:-ANCIENT_OBS].reshape(2, -1)
 assert o[0, CARD_INDEX["SPLASH"]] == 1 and abs(o[1, -3] - 1.72) < 1e-6 and o[1, -2] == 1 and o[1, CARD_INDEX["MAYHEM"]] == 1
 renv.step(SHOP_COLORLESS_ACTION + 1)
 assert renv.run.deck[-1] == "MAYHEM" and renv.run.gold == 1000 - 172 and renv.run.shop.cards[6] is None
@@ -987,7 +999,7 @@ assert _power(_e(("PanachePower", 3), ("AutomationPower", 2)), "PanachePower") =
 _c = {"player": {"hp": 50, "maxHp": 80, "block": 0, "energy": 3, "hand": [], "powers": [{"name": n, "amount": a} for n, a in
       [("AutomationPower", 2), ("PanachePower", 3), ("RollingBoulderPower", 5), ("TheBombPower", 3), ("StrengthPower", 2)]]},
       "enemies": [{"isAlive": True, "hp": 40, "maxHp": 40, "block": 0, "powers": [{"name": "VulnerablePower", "amount": 2}], "intents": []}]}
-assert hashlib.md5(np.asarray(_encode(_c)).tobytes()).hexdigest() == "9f21a7a0ba20395903063318483281a2"  # re-recorded for plan 2c task 3 (Dolly's Mirror, Dingy Rug and Lasting Candy modeled again: +3 relic ids; the md5 before was 317e06d3c9a9b5d28890056a042e8e2d). Before, for plan 2c task 2 (+65 relic ids, +2 relic prompt sources; 9f21a7a0 before Dolly's Mirror, Dingy Rug and Lasting Candy went inert; was 7479165cc57a5cb2e422225b73303206). Before, for plan 2c task 1 (+19 card ids, Shaped Rock, CorruptionPower; the md5 before was fbdc3d10cbd7cf531d1c476704f873db). Earlier: re-recorded for plan 2b task 4 (+5 status card ids; the md5 before was 7b0eb826bb10abb6e432e99d50fc48f9). Earlier: re-recorded when the potion ids went from 12 to 48, for plan 2b task 2 (+7 player and 2 x 6 enemy powers) and task 3 (+153 potion prompt columns, the last); each time the values are unchanged (the old md5s fdb31545... and 72e91298... are this vector minus the new columns)
+assert hashlib.md5(np.asarray(_encode(_c)).tobytes()).hexdigest() == "be9deff01a1036605316c0dc3d9f7ff1"  # re-recorded for plan 2c task 5 (Kindle counter and potion slots 5-9 appended as the last obs columns; the md5 before was 9f21a7a0ba20395903063318483281a2). Before, for plan 2c task 3 (Dolly's Mirror, Dingy Rug and Lasting Candy modeled again: +3 relic ids; the md5 before was 317e06d3c9a9b5d28890056a042e8e2d). Before, for plan 2c task 2 (+65 relic ids, +2 relic prompt sources; 9f21a7a0 before Dolly's Mirror, Dingy Rug and Lasting Candy went inert; was 7479165cc57a5cb2e422225b73303206). Before, for plan 2c task 1 (+19 card ids, Shaped Rock, CorruptionPower; the md5 before was fbdc3d10cbd7cf531d1c476704f873db). Earlier: re-recorded for plan 2b task 4 (+5 status card ids; the md5 before was 7b0eb826bb10abb6e432e99d50fc48f9). Earlier: re-recorded when the potion ids went from 12 to 48, for plan 2b task 2 (+7 player and 2 x 6 enemy powers) and task 3 (+153 potion prompt columns, the last); each time the values are unchanged (the old md5s fdb31545... and 72e91298... are this vector minus the new columns)
 print("training deck checks ok")
 
 # Potions in the run (plan 2b task 5).
@@ -1051,3 +1063,154 @@ for seed in range(300):
         _, _, done, trunc, _ = renv.step(int(rng.choice(np.flatnonzero(renv.action_masks()))))
     assert done and not trunc, seed
 print("potions in the run ok")
+
+
+# --- plan 2c task 5: Neow and Ancient choices, relic prompts, ten potion slots -------------------------------------------
+from env import POTION_CAP, POTION_ACTION_2, MAX_POTION_SLOTS, potion_action
+from run_env import POTION_INDEX, DRINK_3, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_TAKE_3, REST_KINDLE, drink_slot, potion_take_slot
+from sim.cards import ETERNAL
+
+
+def fresh(seed=0, **kw):
+    env = _RealEnv(**kw)
+    env.reset(seed=seed)
+    return env
+
+
+def choose_relic(env, relic):
+    env.run.ancient_opts[0] = relic
+    env.step(ANCIENT)
+
+
+# A run opens on Neow: exactly 3 legal actions, the same ones across two envs with one seed; one observation size in both envs.
+env = fresh(3)
+assert env.decision == "ancient" and np.flatnonzero(env.action_masks()).tolist() == [ANCIENT, ANCIENT + 1, ANCIENT + 2]
+assert env._obs().shape == (OBS_DIM,) and env._obs()[len(HEAD_DECISIONS) + 5 + len(CARD_INDEX) + 0] == env._obs()[len(HEAD_DECISIONS) + 5 + len(CARD_INDEX)]
+assert fresh(3).run.ancient_opts == env.run.ancient_opts
+cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=0), heal=False)
+assert cenv.reset(seed=0)[0].shape == (COMBAT_OBS,) == cenv.observation_space.shape and cenv.action_masks().shape == (COMBAT_ACTIONS,)
+
+# Precise Scissors: a "deck" decision where only removable cards are legal (Greed is Eternal); removing leaves for the path.
+env = fresh()
+env.run.deck.append("GREED")
+choose_relic(env, "PRECISE_SCISSORS")
+assert env.decision == "deck" and env.run.deck_prompt == ("remove", 1)
+legal = {CARD_IDS[i - REMOVE] for i in np.flatnonzero(env.action_masks())}
+assert legal == set(env.run.deck) - ETERNAL and "GREED" not in legal
+o = env._obs()
+assert o[-ANCIENT_OBS + 1 + 5 + 3 * len(RELIC_IDS)] == 1  # the deck flag
+n = len(env.run.deck)
+env.step(REMOVE + CARD_INDEX["STRIKE_IRONCLAD"])
+assert env.decision == "path" and len(env.run.deck) == n - 1
+
+# Precarious Shears with one removable card: the prompt ends after it and the 16 damage lands.
+env = fresh()
+env.run.deck[:] = ["BASH", "GREED"]
+hp = env.run.hp
+choose_relic(env, "PRECARIOUS_SHEARS")
+assert env.decision == "deck" and env.run.shears_damage == 16
+env.step(REMOVE + CARD_INDEX["BASH"])
+assert env.decision == "path" and env.run.hp == hp - 16 and env.run.shears_damage == 0 and env.run.deck_prompt is None
+
+# Glass Eye queues 5 card picks (the 5th is rare), then the path.
+env = fresh()
+choose_relic(env, "GLASS_EYE")
+for _ in range(5):
+    assert env.decision == "pick"
+    env.step(PICK + 3)
+assert env.decision == "path"
+
+# Driftwood: the first card reward of a fight can be rerolled once; Pael's Wing can sacrifice any card reward.
+env = fresh(5)
+env.run.relics |= {"DRIFTWOOD", "PAELS_WING"}
+env.decision, env.room = "path", "Monster"
+env.after_fight(True)
+assert env.decision == "pick" and env.action_masks()[PICK_REROLL] and env.action_masks()[PICK_SACRIFICE]
+first = list(env.offered)
+env.step(PICK_REROLL)
+assert env.decision == "pick" and env.offered != first and not env.action_masks()[PICK_REROLL]
+assert env._obs()[-ANCIENT_OBS + 1 + 5 + 3 * len(RELIC_IDS) + 1 + 5 + 1 + len(CARD_INDEX) + 1] == 0  # reroll gone from the obs
+env.step(PICK_SACRIFICE)
+assert env.run.relic_state["pael_wing"] == 1 and env.decision in ("path", "potion") and len(env.run.deck) == 10, (env.decision, len(env.run.deck))
+env = fresh()
+assert not env.action_masks()[PICK_REROLL] and not env.action_masks()[PICK_SACRIFICE]
+
+# Lasting Candy's 4th card is pickable.
+env = fresh()
+env.decision, env.offered = "pick", ["HEADBUTT", "ARMAMENTS", "BRAND", "INFLAME"]
+assert env.action_masks()[PICK_4] and env.action_masks()[PICK + 2] and np.flatnonzero(env._obs()[-ANCIENT_OBS:])[-1] >= 0
+env.step(PICK_4)
+assert env.run.deck[-1] == "INFLAME" and env.decision == "path"
+
+# Pumpkin Candle: Kindle is a rest option.
+env = fresh()
+env.run.relics.add("PUMPKIN_CANDLE")
+env.decision = "rest"
+assert env.action_masks()[REST_KINDLE]
+env.step(REST_KINDLE)
+assert env.run.relic_state["kindle"] == 5 and env._obs()[-(POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS) - 1] == 1
+
+# Ten potion slots (Review Focus 4): a potion in slot 9 shows in the run obs and the combat obs, and is drunk by DRINK_3.
+env = fresh()
+for relic in ("POTION_BELT", "PHIAL_HOLSTER", "ALCHEMICAL_COFFER"):
+    env.run.obtain(relic, "test")
+env.decision = "path"
+assert len(env.run.potions) == POTION_CAP
+env.run.potions[:] = [None] * 9 + ["BLOOD_POTION"]  # the Coffer filled them
+env.run.hp = 20
+assert drink_action(9) == DRINK_3 + 4 and drink_slot(drink_action(9)) == 9 and env.action_masks()[drink_action(9)]
+assert [drink_slot(drink_action(i)) for i in range(10)] == list(range(10)) and len({drink_action(i) for i in range(10)}) == 10
+o = env._obs()
+assert o[-len(POTION_IDS):][POTION_INDEX["BLOOD_POTION"]] == 1
+cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=0), heal=False)
+cenv.potions, cenv.relics, cenv.relic_state = list(env.run.potions), env.run.relics, env.run.relic_state
+cobs, _ = cenv.reset(seed=0)
+assert cobs.shape == (COMBAT_OBS,) and cobs[-len(POTION_IDS):][POTION_INDEX["BLOOD_POTION"]] == 1
+assert cenv.action_masks()[potion_action(9)] and not cenv.action_masks()[potion_action(8)]
+cenv.step(potion_action(9))
+assert cenv._combat["potionSlots"][9] is None
+env.step(drink_action(9))
+assert env.run.potions[9] is None and env.run.hp > 20
+env.decision, env.run.potion_drop = "potion", "WEAK_POTION"
+assert env.action_masks()[potion_take_action(9)] and potion_take_slot(potion_take_action(9)) == 9 and POTION_TAKE_3 == potion_take_action(5)
+env.step(potion_take_action(9))
+assert env.run.potions[9] == "WEAK_POTION"
+
+# Sozu: no potion take or buy is ever legal.
+env = fresh()
+env.run.relics.add("SOZU")
+env.decision, env.run.potion_drop = "potion", "WEAK_POTION"
+assert not env.action_masks()[POTION_TAKE:POTION_SKIP].any() and env.action_masks()[POTION_SKIP]
+env.run.shop = Shop(["NOT_A_CARD"] * 5, [50] * 5, 75)
+env.run.shop.potions, env.run.shop.potion_prices, env.decision, env.run.gold = ["WEAK_POTION"] * 3, [10] * 3, "shop", 500
+assert not env.action_masks()[SHOP_POTION:SHOP_POTION + 3].any()
+
+# Act 2 opens on its Ancient, after the boss's card pick.
+env = fresh(2)
+env.step(ANCIENT)
+env.decision, env.room = "path", "Boss"
+env.run.act = 0
+env.after_fight(True)
+assert env.run.act == 1 and env.decision == "pick"
+while env.decision in ("pick", "potion"):
+    env.step(PICK + 3 if env.decision == "pick" else POTION_SKIP)
+assert env.decision == "ancient" and env.run.ancient in ("OROBAS", "PAEL", "TEZCATARA", "DARV")
+env.step(ANCIENT + 1)
+assert env.decision in ("path", "pick", "deck")
+
+# 200 random-policy runs: every prompt is answered (nothing left open at a path decision), no hang, no exception.
+rng = np.random.default_rng(21)
+stuck = 0
+for seed in range(200):
+    env = fresh(seed)
+    done = trunc = False
+    while not (done or trunc):
+        if env.decision == "path":
+            assert env.run.deck_prompt is None and env.run.shears_damage == 0 and not env.run.pending, seed
+        mask = env.action_masks()
+        assert mask.any(), (seed, env.decision)
+        obs, _, done, trunc, _ = env.step(int(rng.choice(np.flatnonzero(mask))))
+        assert obs.shape == (OBS_DIM,)
+    stuck += trunc
+assert stuck == 0, stuck
+print("relic run env checks ok")
