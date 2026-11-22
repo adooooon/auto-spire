@@ -261,6 +261,40 @@ Boss analysis (`boss_report.py` on the grown pair, 1,500 runs, 742 boss fights i
 
 The models have not trained on any of the new content yet. Plan 2c starts after the merge, and the retrain on all new content comes after 2c.
 
+## Part 2c results (2026-11-21)
+
+Part 2b's pair (`ppo_sts2_sim_boss_g3` and `ppo_sts2_sim_boss_run_g3`), grown into the plan 2c layout at the maps commit (relics by name, 19 new cards and curses, Shaped Rock appended to each potion one-hot, the Ancient observation block and the new actions appended). No training. Grow commands, from `agent/`, both exit 0:
+
+- `grow.py models/ppo_sts2_sim_boss_g3.zip models/ppo_sts2_sim_boss_g4.zip --env combat --insert-cards` gave "grow self-check ok: 3559->4201 inputs, 402->470 actions".
+- `grow.py models/ppo_sts2_sim_boss_run_g3.zip models/ppo_sts2_sim_boss_run_g4.zip --env run --insert-cards` gave "grow self-check ok: 2693->4100 inputs, 339->394 actions".
+
+`test_grow` checks that the grown pair takes the same action as g3 on states recorded at 3f3d51b: 200 run decisions and 40 combat states.
+
+Same eval as before (`run.py --model models/ppo_sts2_sim_boss_g4.zip --maps generated --run-model models/ppo_sts2_sim_boss_run_g4.zip --runs 500 --n 16`, under `caffeinate -i`, exit 0, `stuck=0`, no traceback, 33 min):
+
+| Pair | Act 1 | Act 2 | Avg floor | Gold spent | Potions used | Relics | Died: A1 boss / A2 monster / A2 elite / A2 boss |
+|---|---|---|---|---|---|---|---|
+| Part 2b: boss_g3 pair | 93.8% | 7.8% | 12.1 | 352 | 7.04 | 3.31 | 28 / 145 / 67 / 218 |
+| Part 2c: boss_g4 pair | 93.4% | 18.4% | 13.1 | 377 | 7.46 | 5.66 | 26 / 101 / 44 / 230 |
+
+- **Act 1 rule met.** 93.4% is above the 89.8% floor (0.4 points under 2b's 93.8%, inside noise). The part 2c row also has 3 Act 1 elite and 4 Act 1 monster deaths.
+- Act 2 clear rose from 7.8% to 18.4%. The run model is untrained on the Ancient decision, so its zero logits take option 0 at every Ancient (Neow's option 0 across seeds 0-499 was spread over 19 relics; Winged Boots, inert, was the most common at 52). Runs now hold 5.66 relics against 3.31, and the extra ones are free Neow and Act 2 Ancient relics, which the game gives too. No single relic accounts for the rise (Paels Flesh, held at 109 boss fights, won 40% against 30% overall). The retrain will show how much of it holds.
+
+Boss analysis (`boss_report.py` on the grown pair, 1,500 runs, 917 boss fights in `~/projects/sts2-rl-bot/auto-spire/.superpowers/queue/boss_analysis_g4.jsonl`, exit 0):
+
+| Boss | Reference won | g1 won | g2 won | Part 3 won | Part 2b (g3) won | Part 2c (g4) won |
+|---|---|---|---|---|---|---|
+| Kaiser Crab | 0 / 104 (0%) | 3 / 116 (3%) | 4 / 114 (4%) | 21 / 221 (10%) | 21 / 264 (8%) | 60 / 299 (20%) |
+| Knowledge Demon | 10 / 103 (10%) | 7 / 117 (6%) | 6 / 127 (5%) | 40 / 204 (20%) | 49 / 241 (20%) | 104 / 297 (35%) |
+| The Insatiable | 11 / 124 (9%) | 15 / 104 (14%) | 15 / 131 (11%) | 58 / 210 (28%) | 72 / 237 (30%) | 111 / 321 (35%) |
+| All | 21 / 331 (6%) | 25 / 337 (7%) | 25 / 372 (7%) | 119 / 635 (19%) | 142 / 742 (19%) | 275 / 917 (30%) |
+
+- Arrival HP is 69.6 to 70.4 of about 83.5, decks are 24.7 to 25.1 cards, 22% of deck cards are upgraded, and players hold 6.3 to 6.5 relics.
+- Players arrive holding 1.33 to 1.57 potions and use 1.13 to 1.43 of them in the fight.
+- Median death turn is 6 for all three bosses.
+
+The models have not trained on any of the new content yet. The retrain on all new content follows the merge.
+
 ## Not in scope
 
 - Act 3, Ascension, other characters.
