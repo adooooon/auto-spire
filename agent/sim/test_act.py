@@ -1100,6 +1100,15 @@ def test_ancient_deck_options():
     assert all(len(set(ancient_options("DARV", random.Random(s), r))) == 3 for s in range(200))
 
 
+def test_neows_sacrifice():
+    # the Guilty curse is modeled (gone after 5 combats), Ambergris is not
+    r = Run(random.Random(0)); n = len(r.deck)
+    r.obtain("NEOWS_SACRIFICE", "t"); assert r.deck.count("GUILTY") == 1 and len(r.deck) == n + 1
+
+
+test_neows_sacrifice()
+
+
 def test_choose_ancient():
     r = Run(random.Random(3)); o = r.ancient_opts
     r.choose_ancient(0); assert o[0] in r.relics and r.ancient is None

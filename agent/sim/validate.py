@@ -423,6 +423,12 @@ def main():
                     if idx is not None and hand[idx]["type"] == "Attack" and (CARDS[played].draw or played == "PILLAGE") and \
                             any(_power(e, "PersonalHivePower") for e in living):
                         skip |= {"piles"}
+                    # Hellraiser's turn-start Strike autoplays count as Attacks played (Nunchaku's counter, Kusarigama, ...): not replayable.
+                    if end and "HellraiserPower" in powers and {"NUNCHAKU", "KUSARIGAMA", "SHURIKEN", "KUNAI", "ORNAMENTAL_FAN"} & set(c.get("simRelics") or ()):
+                        skip |= {"player", "enemies"}
+                    # Mayhem's turn-start autoplay may have used up Vambrace's doubling, which /combat doesn't show.
+                    if "MayhemPower" in powers and "VAMBRACE" in (c.get("simRelics") or ()):
+                        skip |= {"player"}
                     # Kusarigama's 6 damage goes to a random enemy after every third Attack.
                     if "KUSARIGAMA" in (c.get("simRelics") or ()) and len(living) > 1 and idx is not None and hand[idx]["type"] == "Attack":
                         skip |= {"enemies"}

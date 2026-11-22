@@ -72,6 +72,10 @@ internal sealed class AgentSelector : MegaCrit.Sts2.Core.TestSupport.ICardSelect
         }
         var pending = new Pending(list, minSelect, maxSelect, new TaskCompletionSource<IEnumerable<CardModel>>(), RelicOnStack());
         Current = pending;
+        // A relic's prompt after an await has no relic on the stack: it falls back to live.py's first-option answer. Shop removals and
+        // event grids land here too, so this line is only a hint.
+        if (pending.Source == null && !CombatManager.Instance.IsInProgress)
+            Godot.GD.Print("[WARN] AutoSpire: out-of-combat deck prompt with null source (" + list.Count + " options)");
         return pending.Done.Task;
     }
 
@@ -188,10 +192,11 @@ internal static class RunBridge
         if (NOverlayStack.Instance?.Peek() is not NCardRewardSelectionScreen screen) return null;
         var cards = Field<IReadOnlyList<CardCreationResult>>(screen, "_options");
         var alts = Field<IReadOnlyList<CardRewardAlternative>>(screen, "_extraOptions");
+        if (cards == null || alts == null) return null;  // the private fields moved: live.py then falls through
         return new
         {
-            cards = cards?.Select(c => new { id = c.Card.Id.Entry, upgraded = c.Card.IsUpgraded }).ToList(),
-            alts = alts?.Select(a => a.OptionId).ToList(),
+            cards = cards.Select(c => new { id = c.Card.Id.Entry, upgraded = c.Card.IsUpgraded }).ToList(),
+            alts = alts.Select(a => a.OptionId).ToList(),
         };
     }
 

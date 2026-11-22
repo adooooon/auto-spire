@@ -67,7 +67,10 @@ ANCIENT_RELICS = frozenset(NEOW_CURSE + NEOW_POSITIVE + tuple(r for pair in NEOW
 # Missing: enchantments (Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw,
 # Pael's Growth, Nutritious Soup), multi-option rests (Miniature Tent), other characters' card pools (Kaleidoscope, Sea Glass), free
 # travel (Winged Boots), extra turns (Pael's Eye), pets (Pael's Legion), map changes (Golden Compass), wax relics (Toy Box), quest and
-# timed curse cards (Dowsing Rod's Dowsing, Neow's Sacrifice's Guilty and Ambergris). Both Neow ones are good picks in the game, so inert is harder.
+# the Dowsing quest card and the Ambergris potion. Dowsing Rod (DowsingRod.cs:21) adds an unplayable quest card
+# that Dowsing.cs transforms into Abundance after 5 Unknown rooms: a dead card for a while, then a card; inert gives neither, and the
+# game's net is a gain, so inert is no easier. Neow's Sacrifice (NeowsSacrifice.cs:27-30) gives Ambergris (heal 50%) and the Guilty
+# curse; the sim adds the Guilty curse (OBTAIN_CARDS) and leaves the heal out, so it is harder.
 INERT_RELICS = frozenset({
     "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "MYSTIC_LIGHTER", "MINIATURE_TENT",
     "KALEIDOSCOPE", "WINGED_BOOTS", "SEA_GLASS", "ELECTRIC_SHRYMP", "PAELS_CLAW", "PAELS_GROWTH", "PAELS_EYE", "PAELS_LEGION",

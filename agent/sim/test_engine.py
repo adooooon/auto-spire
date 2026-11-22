@@ -2900,6 +2900,14 @@ def test_relic_data():
 test_relic_data()
 
 
+def test_pendulum_in_hand_draw():  # 2026-11-20 patch: the 3rd turn's extra card is part of the hand draw (round 1's clamp, Innate)
+    c = rc("PENDULUM", state={"pendulum": 2}); assert len(c.hand) == 6 and c.relic_state["pendulum"] == 0
+    c = rc("PENDULUM"); assert len(c.hand) == 5 and c.relic_state["pendulum"] == 1
+
+
+test_pendulum_in_hand_draw()
+
+
 def test_energy_relics():
     for r in ("ECTOPLASM", "SOZU", "PRISMATIC_GEM", "PHILOSOPHERS_STONE", "VELVET_CHOKER"):
         c = rc(r); assert c.energy == 4 and c.max_energy == 4, r

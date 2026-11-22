@@ -40,7 +40,7 @@ BASIC_STRIKE_DEFEND = ("STRIKE_IRONCLAD", "DEFEND_IRONCLAD")  # IsBasicStrikeOrD
 # Task 4 to answer. "transform+" is Astrolabe's: its results are upgraded (CardCmd.Upgrade after CreateRandomCardForTransform).
 OBTAIN_CARDS = {"NEOWS_TORMENT": ("NEOWS_FURY",), "STORYBOOK": ("BRIGHTEST_FLAME",), "PAELS_HORN": ("RELAX", "RELAX"),
                 "DUSTY_TOME": ("CORRUPTION+",), "CURSED_PEARL": ("GREED",), "CALLING_BELL": ("CURSE_OF_THE_BELL",),
-                "HEFTY_TABLET": ("INJURY",)}
+                "HEFTY_TABLET": ("INJURY",), "NEOWS_SACRIFICE": ("GUILTY",)}  # Neow's Sacrifice: its Ambergris is left out (inert)
 OBTAIN_GOLD = {"GOLDEN_PEARL": 150, "CURSED_PEARL": 333}
 OBTAIN_DECK = {"PRECISE_SCISSORS": ("remove", 1), "EMPTY_CAGE": ("remove", 2), "PRECARIOUS_SHEARS": ("remove", 2),
                "BIIIG_HUG": ("remove", 4), "POMANDER": ("upgrade", 1), "YUMMY_COOKIE": ("upgrade", 4), "NEW_LEAF": ("transform", 1),

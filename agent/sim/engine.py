@@ -2428,6 +2428,9 @@ class SimCombat:
             self.draw_pile = [c for c in self.draw_pile if not CARDS[c].innate] + innate
         draw = HAND_DRAW_COUNT + (2 if "BAG_OF_PREPARATION" in R and self.round == 1 else 0) + \
             (3 if "POCKETWATCH" in R and self.round > 1 and self.cards_last <= 3 else 0)
+        if "PENDULUM" in R and self.in_combat:  # BeforeHandDraw counts the turn, ModifyHandDraw adds the card (2026-11-20 patch: not a later draw)
+            self.relic_state["pendulum"] = (self.relic_state.get("pendulum", 0) + 1) % 3
+            draw += 0 if self.relic_state["pendulum"] else 1
         draw += 1 if self.pw.get("ClarityPower") else 0  # ModifyHandDraw
         draw += self.pw.pop("DrawCardsNextTurnPower", 0)  # ModifyHandDraw, removed after the turn starts
         draw += (2 if "SNECKO_EYE" in R else 0) + (1 if "PAELS_BLOOD" in R else 0) + \
@@ -2509,11 +2512,7 @@ class SimCombat:
             if self.in_combat:
                 self._damage_all(boulder[0])
             boulder[0] += 5
-        # ponytail: relic hook order assumed Pendulum, Festive Popper, Mercury Hourglass, Vexing Puzzlebox, Blood Vial.
-        if self.in_combat and "PENDULUM" in R:
-            st["pendulum"] = (st.get("pendulum", 0) + 1) % 3
-            if not st["pendulum"]:
-                self._draw(1)
+        # ponytail: relic hook order assumed Festive Popper, Mercury Hourglass, Vexing Puzzlebox, Blood Vial.
         if self.in_combat and "FESTIVE_POPPER" in R and self.round == 1:
             self._damage_all(9)
         if self.in_combat and "MERCURY_HOURGLASS" in R:
