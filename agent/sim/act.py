@@ -414,7 +414,8 @@ class Run:
         """Apply one pick of the open prompt (a base id from deck_choices). Closes it after its last pick or when nothing else qualifies."""
         kind, n = self.deck_prompt
         assert card in self.deck_choices(), (card, kind)
-        i = self.deck.index(card) if card in self.deck else self.deck.index(card + "+")  # a plain copy first
+        ids = [j for j, c in enumerate(self.deck) if base_id(c) == card and j not in self._transformed]  # a transform result isn't picked again
+        i = next((j for j in ids if self.deck[j] == card), ids[0])  # a plain copy first
         if kind == "remove":
             del self.deck[i]
         elif kind == "upgrade":

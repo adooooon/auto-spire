@@ -1171,10 +1171,28 @@ def test_neows_bones():
     assert len({x for x, _ in r.relic_log}) == 3
 
 
+def test_transform_skips_changed_copies():
+    # deck [A, B, X]: A transforms into X (forced), then picking X must hit index 2, not the new X at index 0
+    r = fresh(); r.deck = ["BASH", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]; r.obtain("ASTROLABE", "t"); r.next_reward()
+    r.rng.choice = lambda pool: "STRIKE_IRONCLAD"
+    r.deck_pick("BASH"); assert r.deck == ["STRIKE_IRONCLAD+", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"]
+    r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt == ("transform+", 1) and r.deck[0] == "STRIKE_IRONCLAD+" and r.deck[2] == "STRIKE_IRONCLAD+"
+    assert r.deck_choices() == ["DEFEND_IRONCLAD"]
+    # plain transform: result equals the second card
+    r = fresh(); r.deck = ["BASH", "STRIKE_IRONCLAD"]; r.pending.append(("deck", ("transform", 2))); r.next_reward()
+    r.rng.choice = lambda pool: "STRIKE_IRONCLAD"
+    r.deck_pick("BASH"); r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None and r.deck == ["STRIKE_IRONCLAD"] * 2
+    # upgrade / store / clone never revisit a changed slot: upgraded and stored copies leave the plain pool, a clone is one pick
+    r = fresh(); r.deck = ["BASH", "BASH"]; r.pending.append(("deck", ("upgrade", 2))); r.next_reward()
+    r.deck_pick("BASH"); r.deck_pick("BASH"); assert r.deck == ["BASH+", "BASH+"]
+    r = fresh(); r.deck = ["BASH", "BASH+"]; r.pending.append(("deck", ("store", 2))); r.next_reward()
+    r.deck_pick("BASH"); assert r.deck == ["BASH+"] and r.deck_prompt is None and r.tooth == ["BASH"]
+
+
 for _t in (test_relic_coverage, test_max_hp_and_gold, test_card_adds, test_transform, test_bag_relics, test_lava_rock,
            test_silver_crucible, test_fishing_rod, test_paels_tooth, test_pumpkin_candle, test_card_offers, test_deck_prompts,
            test_potion_cap, test_sozu_after_phial, test_touch_of_orobas, test_neow_options, test_seeds_unchanged,
            test_act2_ancient_odds, test_ancient_deck_options, test_choose_ancient, test_deck_prompt_shortfalls,
-           test_next_reward_bundle, test_neows_bones):
+           test_next_reward_bundle, test_neows_bones, test_transform_skips_changed_copies):
     _t()
 print("plan 2c task 4 checks ok")
