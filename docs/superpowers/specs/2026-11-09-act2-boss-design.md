@@ -298,6 +298,41 @@ Boss analysis (`boss_report.py` on the grown pair, 1,500 runs, 917 boss fights i
 
 The models have not trained on any of the new content yet. The retrain on all new content follows the merge.
 
+## Retrain on all new content (2026-11-24)
+
+The part 3 queue rerun on the g4 pair (`.superpowers/queue/boss2c.sh`, from a frozen worktree at a957a0f, all stages exit 0):
+
+| Stage | Resumes | Steps | ep_rew_mean first / last | Output |
+|---|---|---|---|---|
+| A: combat, single fights (`--encounters hive,act1 --random-decks --prompt-practice`) | boss_g4 | 265.08M to 285.07M | 11.0 / 10.8 | `ppo_sts2_sim_r2c_a_final` |
+| B: combat inside runs (`--run-mode --run-model boss_run_g4`) | r2c_a | 285.08M to 305.07M | 9.49 / 9.52 | `ppo_sts2_sim_r2c_b_final` |
+| R: run policy (`--run-policy --event-practice --combat-model r2c_b`) | boss_run_g4 | 29.07M to 35.07M | 3.95 / 4.08 | `ppo_sts2_sim_r2c_run_final` |
+
+Same eval as before (`run.py --model models/ppo_sts2_sim_r2c_b_final.zip --maps generated --run-model models/ppo_sts2_sim_r2c_run_final.zip --runs 500 --n 16`, exit 0, `stuck=0`):
+
+| Pair | Act 1 | Act 2 | Avg floor | Gold spent | Potions used | Relics | Died: A1 boss / A2 monster / A2 elite / A2 boss |
+|---|---|---|---|---|---|---|---|
+| Part 2c: boss_g4 pair (re-eval at 70691b0) | 93.4% | 18.6% | 13.1 | 379 | 7.47 | 5.67 | 26 / 100 / 48 / 226 |
+| Retrain: r2c pair | 91.2% | 39.2% | 13.8 | 369 | 6.72 | 6.38 | 34 / 56 / 37 / 167 |
+
+- Act 2 clear more than doubled, from 18.6% to 39.2%. Act 1 fell 2.2 points (500 runs have about 1.3 points of standard error), so it may be a small real loss.
+- The run policy now learns the Neow and Ancient choices instead of always taking option 0.
+- Event choices sharpened against g4: Byrdonis Nest takes the max HP 99% (66 of 67), Jungle Maze takes the safe gold 100% (62 of 62), Sunken Statue takes Sword of Stone 82%, The Legends Were True pays 8 HP for a potion 96%. The random baseline stays near 50% on each.
+
+Boss analysis (`boss_report.py`, 1,500 runs, 1,083 boss fights in `~/projects/sts2-rl-bot/auto-spire/.superpowers/queue/boss_analysis_r2c.jsonl`, exit 0):
+
+| Boss | Part 3 won | Part 2c (g4) won | Retrain (r2c) won |
+|---|---|---|---|
+| Kaiser Crab | 21 / 221 (10%) | 60 / 299 (20%) | 146 / 343 (43%) |
+| Knowledge Demon | 40 / 204 (20%) | 104 / 297 (35%) | 239 / 398 (60%) |
+| The Insatiable | 58 / 210 (28%) | 111 / 321 (35%) | 221 / 342 (65%) |
+| All | 119 / 635 (19%) | 275 / 917 (30%) | 606 / 1,083 (56%) |
+
+- Success 1 (win more than half of the Act 2 boss fights) is met: 606 of 1,083 (56%). Its guard holds: 363 of 500 eval runs reach the Act 2 boss (117 before) and Act 2 clear is 39.2% (2.2% before). In the 500-run eval the bot wins 196 of 363 boss fights (54%). Kaiser Crab stays the hardest at 43%. Success 2 (staged real-game boss fights) is not run.
+- Won against lost fights (averages at arrival): HP 92% against 83% of max, potions held 1.85 against 1.41, used 1.62 against 1.38; decks are alike (23.9 against 24.1 cards, 28% against 26% upgraded).
+- Arrival HP rose to 73.5 to 74.7 of about 84 (g4: 69.6 to 70.4), and 26% to 28% of deck cards are upgraded (g4: 22%).
+- Cards and monsters are still pre-patch (see Part 2c results), so these are sim results against the 2026-09-15 card and monster rules.
+
 ## Not in scope
 
 - Act 3, Ascension, other characters.

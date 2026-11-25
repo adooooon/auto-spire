@@ -12,8 +12,10 @@ Automating Slay the Spire 2. Read game state, send commands, play intelligently.
 
 Current results (sim, 500 generated maps):
 
-- **Act 1:** cleared in 89% of runs.
-- **Act 2:** cleared in 9% of runs. After an analysis of how the agent loses to the three Act 2 bosses and a retrain on the expanded simulator, it wins 19% of its Act 2 boss fights, up from 7% before the retrain (same simulator).
+- **Act 1:** cleared in 91% of runs.
+- **Act 2:** cleared in 39% of runs. It wins 56% of its Act 2 boss fights (Kaiser Crab 43%, Knowledge Demon 60%, The Insatiable 65%), up from 19% after the first boss retrain and 7% before it.
+
+The simulator covers all 48 potions, about 70 relics, Neow and the Act 2 Ancients. The game's 2026-11-20 patch is synced for relics, Neow and the Ancients; cards and monsters still follow the pre-patch rules.
 
 The design notes, analyses and results for each stage are in `docs/superpowers/specs/`.
 
