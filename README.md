@@ -4,11 +4,15 @@ Automating Slay the Spire 2. Read game state, send commands, play intelligently.
 
 ## This fork: a reinforcement-learning agent
 
-**Credit:** the bridge mod comes from [vorpus/auto-spire](https://github.com/vorpus/auto-spire) (March 2026): the AutoSpire HTTP server with `/state`, `/act` and `/exec`, the build setup, and the demo video below. Everything from October 2026 onward, on the `rl-agent-sim` branch, is my work (Aden Hsu):
+**Credit:** the bridge mod comes from [vorpus/auto-spire](https://github.com/vorpus/auto-spire) (March 2026): the AutoSpire HTTP server with `/state`, `/act` and `/exec`, the build setup, and the [original bridge demo](https://www.youtube.com/watch?v=SXD6wWn3IX4). Everything from October 2026 onward, on the `rl-agent-sim` branch, is my work (Aden Hsu):
 
 - **A simulator of the game** (`agent/sim/`): fights, maps, rewards, shops, events, rest sites, potions, relics, card upgrades and colorless cards for the Ironclad in Acts 1 and 2. Every rule is ported from the decompiled C# source. The sim is checked step by step against the real game (`agent/sim/validate.py`, `agent/live_check.py`).
 - **Gymnasium environments and MaskablePPO policies** (`agent/env.py`, `agent/run_env.py`, `agent/train.py`): a combat policy that plays cards and potions, and a run policy that picks paths, cards, shop purchases, events and rest-site actions. When the game grows (new cards, new actions), trained models grow into the bigger inputs without losing what they learned (`agent/grow.py`).
 - **Mod extensions so the policies play real runs** (`mod/AutoSpire/AutoSpireRun.cs`, `agent/live.py`): rewards, shops, events, rest sites and card choices, answered through the game's own selection hooks.
+
+**Demo:** the trained agent playing a real game through the mod, with no human input. It wins this run, clearing Act 1 and Act 2 at 37/87 HP (fights sped up; the agent's log is on the right).
+
+https://github.com/user-attachments/assets/19634595-0a7c-4ed1-aa4e-05bc5b65446c
 
 Current results (sim, 500 generated maps):
 
@@ -18,8 +22,6 @@ Current results (sim, 500 generated maps):
 The simulator covers all 48 potions, about 70 relics, Neow and the Act 2 Ancients. The game's 2026-11-20 patch is synced for relics, Neow and the Ancients; cards and monsters still follow the pre-patch rules.
 
 The design notes, analyses and results for each stage are in `docs/superpowers/specs/`.
-
-[![Demo: Claude playing STS2 via AutoSpire](https://img.youtube.com/vi/SXD6wWn3IX4/maxresdefault.jpg)](https://www.youtube.com/watch?v=SXD6wWn3IX4)
 
 STS2 is a C#/.NET 9 game on a custom Godot 4.5.1 Mono engine ("MegaDot"). It ships with HarmonyLib and a built-in mod loader, which we use to inject a bridge mod that exposes game state over HTTP.
 
@@ -177,6 +179,7 @@ A Gymnasium environment (`agent/env.py`, `STS2CombatEnv`) for Ironclad combat ag
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install gymnasium requests numpy stable-baselines3 sb3-contrib torch
+pip install imageio-ffmpeg   # optional: bundles an ffmpeg binary, used to cut the demo video
 cd agent && python random_agent.py
 ```
 
