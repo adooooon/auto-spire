@@ -1,0 +1,107 @@
+# Patch re-sync: cards, monsters, powers and encounters to the 2026-11-20 game
+
+## Intent
+
+The game was patched on 2026-11-20. Plan 2c synced relics, Neow and the Ancients to it, but the sim's cards, monsters, powers and encounter lists still follow the 2026-09-15 decompile. The sim should match the game being played, under the project's main rule: the sim is never easier than the game. Later work (the 16 missing events, the 20 inert relics, Act 3) will be ported from the patched code, so the rest of the sim has to match it first.
+
+After the re-sync, the current models (`ppo_sts2_sim_r2c_b_final` + `ppo_sts2_sim_r2c_run_final`) are re-evaluated on the re-synced sim, to measure how much the patch moved the numbers. No retraining here: the user chose to retrain once later, after events and relics.
+
+## Goals
+
+- Every rule change in the 2026-11-20 code that touches something the sim models is ported, with a test per changed value.
+- The changed cards and monsters are checked against the live game.
+- 500-run eval and 1,500-run boss report of the r2c pair on the re-synced sim, written up next to the 2026-11-24 numbers (Act 1 91.2%, Act 2 39.2%, boss fights 56%).
+- Docs stop calling cards and monsters pre-patch.
+
+## Non-goals
+
+- New content: the 16 unmodeled events, the 20 inert relics, Act 3.
+- Retraining or growing the models.
+- Ascension. Several monster changes only apply on Ascension (Entomancer, Exoskeleton, Louse Progenitor HP and Strength); the sim plays Ascension 0, so they don't apply.
+
+## Anti-goals
+
+- A sim that is easier than the game anywhere a change was skipped.
+- Changing the observation or action layout. No cards are added or removed, so the r2c models must load and run as they are.
+
+## Approaches
+
+1. **Checklist port (chosen).** Diff the two decompiles over the files the sim uses, filter out refactors, sort what's left into real and cosmetic changes, and port each real change by hand. It touches only what changed.
+2. Re-port every card, monster and power from the new code. That redoes hundreds of unchanged rules for nothing, with risk of new mistakes.
+3. Fix only what the live checks flag. That misses changes the live checks don't reach: rarity shifts, rare cards, encounter tags.
+
+## Inputs
+
+- New decompile: `decompiled/` in the main checkout (the installed `sts2.dll` of 2026-11-20, decompiled 2026-11-28). The worktree symlinks it.
+- Old decompile: `~/projects/sts2-rl-bot/decompiled_2026-09-15`.
+- Filtered diff of every file the sim uses: `~/projects/sts2-rl-bot/auto-spire/.superpowers/resync/patch-diff.md`. It is whitespace-insensitive and drops the `FromCard(this)` → `FromCard(this, cardPlay)` refactor. Counts: cards 38 of 167 changed, monsters 24 of 55, powers 26 of 89, potions 17 of 49, events 3 of 5, encounters 3 of 41.
+
+## Triage: real changes to port
+
+Values are base / upgraded; "+n" is the upgrade step.
+
+**Cards**
+
+| Card | Change |
+|---|---|
+| Colossus | Block 5 → 4 |
+| Crimson Mantle | CrimsonMantlePower 8 → 7, upgrade +2 → +3 |
+| Demon Form | Strength per turn 2 → 3 |
+| Expect a Fight | rebuilt: cost 2 → 3; no longer gains energy per Attack in hand or applies NoEnergyGain; now gains Block = 15 + 5 × max(0, Strength) (CalculatedBlockVar, Move). Upgrade: base +1, extra +3 (was cost −1) |
+| Forgotten Ritual | energy is unconditional (the "a card was exhausted this turn" check is gone) |
+| Giant Rock | damage 16 → 20 |
+| Howl from Beyond | damage 16 → 18, upgrade +5 → +6 |
+| Mangle | damage 15 → 20, upgrade +5 → +6 |
+| Pact's End | damage 17 → 18 |
+| Rampage | damage 9 → 10, Increase upgrade +4 → +5 |
+| Rend | cost 2 → 1, base 15 → 10, base upgrade +3 → +2 |
+| Setup Strike | Strength 2 → 3 |
+| Taunt | Block 7 → 6 |
+| Rarity | Bloodletting, Cruelty, Salvo → Uncommon; Dominate, Splash → Rare; Taunt → Common |
+
+Brightest Flame (2 Max HP) and Relax (16 Block) were already re-synced in plan 2c.
+
+**Monsters**
+
+| Monster | Change |
+|---|---|
+| Tough Egg | hatchling HP is `NextInt(min, max + 1)`: the max is now reachable |
+| Tunneler | each move (Bite, Burrow, Below) sets `IsStunned = false` first |
+
+**Powers**
+
+| Power | Change |
+|---|---|
+| Regen | heals in `BeforeSideTurnEndEarly` (was `AfterSideTurnEnd`) |
+| Juggling | triggers in `BeforeCardPlayed` (was `AfterCardPlayed`) |
+
+**Encounters** (`sim/act.py` `TAGS`)
+
+| Encounter | Tags |
+|---|---|
+| SLITHERING_STRANGLER_NORMAL | none → {Jaxfruit, Slimes} |
+| SNAPPING_JAXFRUIT_NORMAL | {Mushroom} → {Mushroom, Jaxfruit} |
+
+**Checked and cosmetic** (no sim change): the `CreatureCmd.Damage` / `ModifyDamage*` signature changes (an extra `CardPlay` argument), owner checks rewritten as `CardPlay.Player` (Evil Eye, Normality, Stomp, Ringing, Unmovable; same in a solo game), Corruption and Nostalgia moved to `CardLocation`, Vulnerable's Cruelty lookup now also checks a pet's owner (no pets in the sim), monster visual and animation code, Knowledge Demon's counter guarded by `IsLiveCombat`, Jungle Maze's new `IsAllowed` (always true solo), potions retargeted Self → AnyPlayer (the mod already targets the player; live logs show it).
+
+**To investigate:** Ashen Strike. The live relic runs in plan 2c flagged it as drifted, but its file only has the `FromCard` refactor. Find what it depends on (a power, a count, a calculation) and whether that changed; port or explain.
+
+## How it's built (decided)
+
+- Port each real change in `agent/sim/` (cards, engine, act), citing the new file, with tests in the existing self-checks (`sim/test_engine.py`, `sim/test_act.py`).
+- Rarity changes move cards between reward pools. Seeded tests that assert exact offers may change; update them from the new rules, not by re-recording blindly.
+- Live checks: `live_check.py` stays green (63 checks), and `sim.validate` runs fights with the changed cards and monsters with 0 mismatches from them, or each mismatch explained.
+- `test_grow` must still pass: the layout doesn't change.
+- Eval: the same commands as the 2026-11-24 results (`run.py --model models/ppo_sts2_sim_r2c_b_final.zip --maps generated --run-model models/ppo_sts2_sim_r2c_run_final.zip --runs 500 --n 16`, then `boss_report.py ... --runs 1500`) under `caffeinate -i`, laptop on AC. No pass floor (the patch legitimately changes difficulty); `stuck=0` and no crash are required.
+- Docs: game-architecture.md records the patched rules; modding-approach.md drops the "card drift" item; the README and the act2-boss spec lose the pre-patch caveat; a results section goes in this spec.
+- Git: branch `resync` in worktree `auto-spire-resync`; merge into `rl-agent-sim` and push to `mine` only when the user says.
+
+## Left to the builder
+
+- How to fit Expect a Fight's calculated Block into the sim's card model.
+- Exact timing placement of Regen and Juggling inside the engine's turn sequence, read from the hooks' order in the new code.
+- Which seeds and decks `sim.validate` uses to reach the changed cards and monsters.
+
+## Results
+
+(Filled in after the eval.)
