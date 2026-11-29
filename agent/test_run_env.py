@@ -1268,4 +1268,13 @@ assert renv.action_masks()[REMOVE + CARD_INDEX["STRIKE_IRONCLAD"]]
 renv.step(REMOVE + CARD_INDEX["STRIKE_IRONCLAD"]); assert [enchantment(c) for c in r.deck] == [("TEZCATARAS_EMBER", 1)]  # the Eternal one stays
 renv.decision = "remove"; assert not renv.action_masks()[REMOVE + CARD_INDEX["STRIKE_IRONCLAD"]]
 print("enchantment run env checks ok")
+# run.py's baseline never takes a masked action: with every Strike Eternal (Nutritious Soup) it doesn't remove a Strike.
+import random as _r2
+from run import baseline_action
+renv.reset(seed=1); r = renv.run; r.shop = Shop(["NOT_A_CARD"] * 5, [50] * 5, 75); r.gold = 500
+r.deck = [enchanted("STRIKE_IRONCLAD", "TEZCATARAS_EMBER", 1), "DEFEND_IRONCLAD"]
+for d in ("shop", "remove"):
+    renv.decision = d
+    assert renv.action_masks()[baseline_action(renv, _r2.Random(0), 1)], d
+print("baseline mask checks ok")
 

@@ -31,7 +31,7 @@ from picker import RarityOdds, offer, pick, play_fight
 from run_env import (ANCIENT, CARD_INDEX, EVENT, PATH, PICK, POTION_SKIP, REMOVE, REST, SHOP_LEAVE, SHOP_REMOVE, SMITH, RandomCombat, take_fight_results,
                      RunPolicyEnv, potion_take_action)
 from choice_test import is_good, is_junk
-from sim.cards import CARDS, CHOICE_CARDS, UPGRADABLE, starter_deck
+from sim.cards import CARDS, CHOICE_CARDS, UPGRADABLE, keywords, starter_deck
 from sim.engine import SimClient
 from sim.events import EVENT_OPTIONS, MODELED_EVENTS
 from sim.map import COLS
@@ -189,8 +189,10 @@ def baseline_action(env: RunPolicyEnv, rng: random.Random, n: int) -> int:
     if env.decision == "pick":
         choice = choose("mc", _model, env.run.deck, env.offered, rng, n)
         return PICK + (env.offered.index(choice) if choice else 3)
-    if env.decision == "shop":
-        return SHOP_REMOVE if mask[SHOP_REMOVE] and "STRIKE_IRONCLAD" in env.run.deck else SHOP_LEAVE
+    strike = REMOVE + CARD_INDEX["STRIKE_IRONCLAD"]
+    if env.decision == "shop":  # only a removable Strike counts (Tezcatara's Ember makes them Eternal)
+        removable = any(c == "STRIKE_IRONCLAD" and "Eternal" not in keywords(c) for c in env.run.deck)
+        return SHOP_REMOVE if mask[SHOP_REMOVE] and removable else SHOP_LEAVE
     if env.decision == "event":
         return EVENT + rng.randrange(EVENT_OPTIONS)
     if env.decision == "potion":  # take it into a free slot, never replace
@@ -198,7 +200,7 @@ def baseline_action(env: RunPolicyEnv, rng: random.Random, n: int) -> int:
     if env.decision == "rest":
         smith = [c for c in env.run.deck if c in UPGRADABLE and CARDS[c].rarity != "Basic"]
         return SMITH + CARD_INDEX[smith[0]] if smith and 2 * env.run.hp >= env.run.max_hp else REST
-    return REMOVE + CARD_INDEX["STRIKE_IRONCLAD"]
+    return strike if mask[strike] else int(np.flatnonzero(mask)[0])
 
 
 def generated_run(args: tuple[str, int, int]) -> dict:
