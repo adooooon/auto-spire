@@ -305,7 +305,16 @@ public static class AutoSpireMod
             upgraded = card.IsUpgraded,
             upgradeLevel = card.CurrentUpgradeLevel,
             replay = card.GetEnchantedReplayCount(),  // extra plays (Hidden Gem's BaseReplayCount): sim.validate loads them
-            keywords = card.Keywords.Select(k => k.ToString()).ToList()
+            keywords = card.Keywords.Select(k => k.ToString()).ToList(),
+            // The card's enchantment (Models.Enchantments, its Id.Entry as the sim's names) and its per-combat state, which
+            // sim.validate loads: Status Disabled (Swift, Sown, Glam fired), Momentum's private ExtraDamage.
+            enchantment = card.Enchantment?.Id.Entry,
+            enchantmentAmount = card.Enchantment?.Amount ?? 0,
+            enchantmentDisabled = card.Enchantment?.Status == MegaCrit.Sts2.Core.Entities.Enchantments.EnchantmentStatus.Disabled,
+            enchantmentExtra = card.Enchantment is MegaCrit.Sts2.Core.Models.Enchantments.Momentum m
+                ? (int)(typeof(MegaCrit.Sts2.Core.Models.Enchantments.Momentum).GetField("_extraDamage",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(m) ?? 0)
+                : 0,
         };
     }
 

@@ -17,10 +17,10 @@ import numpy as np
 from env import (CARD_IDS, CHOOSE_DISCARD, CHOOSE_DONE, CHOOSE_DRAW, CHOOSE_GENERATED, CHOOSE_HAND, CHOOSE_SKIP, END_TURN, MAX_ENEMIES,
                  MAX_HAND, POTION_ACTION, STS2CombatEnv, _ready, potion_action)
 from live import LiveGame, _cid, _event_opts
-from run_env import (ANCIENT, CARD_INDEX, OBS_DIM as RUN_OBS_DIM, PICK, PICK_REROLL, REMOVE, REST, REST_KINDLE, REST_OPTIONS,
+from run_env import (ANCIENT, CARD_INDEX, REST_CLONE, OBS_DIM as RUN_OBS_DIM, PICK, PICK_REROLL, REMOVE, REST, REST_KINDLE, REST_OPTIONS,
                      SHOP_COLORLESS_ACTION, SMITH, POTION_SKIP, drink_action, potion_take_action)
-from sim.act import COLORLESS_PRICE, OBTAIN_DECK, SHOP_COLORLESS, SHOP_SLOTS, Run
-from sim.cards import starter_deck, CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, UPGRADABLE
+from sim.act import COLORLESS_PRICE, OBTAIN_DECK, OBTAIN_ENCHANT, SHOP_COLORLESS, SHOP_SLOTS, Run
+from sim.cards import starter_deck, CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, UPGRADABLE, enchantment
 from sim.engine import SimClient
 from sim.potions import USABLE
 from sim.relics import ANCIENTS, DARV_SETS, INERT_RELICS, NEOW_CURSE, NEOW_PAIRS, NEOW_PARTNER, NEOW_POSITIVE, RELICS
@@ -635,7 +635,7 @@ class Check:
         g.seen = set()
         sim = Run(random.Random(0))
         sim.deck, sim.relics, sim.relic_state = list(g.run.deck), set(g.run.relics), {}
-        modeled = [o for o in s["details"]["options"] if o in ("HEAL", "SMITH", "LIFT", "DIG", "KINDLE")]  # not Byrdonis Egg's HATCH
+        modeled = [o for o in s["details"]["options"] if o in ("HEAL", "SMITH", "LIFT", "DIG", "KINDLE", "CLONE")]  # not Byrdonis Egg's HATCH
         assert modeled == sim.rest_options(), (s["details"]["options"], sim.rest_options())
         a = pick(sim)
         model, g.run_model = g.run_model, Fixed(lambda m: a)
@@ -643,7 +643,10 @@ class Check:
             g.do_rest(s["details"])
         finally:
             g.run_model = model
-        sim.rest("KINDLE") if a == REST_KINDLE else sim.rest("SMITH", CARD_IDS[a - SMITH]) if a >= SMITH else sim.rest(REST_OPTIONS[a - REST])
+        if a in (REST_KINDLE, REST_CLONE):
+            sim.rest("KINDLE" if a == REST_KINDLE else "CLONE")
+        else:
+            sim.rest("SMITH", CARD_IDS[a - SMITH]) if a >= SMITH else sim.rest(REST_OPTIONS[a - REST])
         self.wait(lambda t: t["screen"] == "rest" and (t.get("details") or {}).get("proceed"), "the option to finish")
         time.sleep(1.0)
         after = self.client.state()
@@ -830,6 +833,124 @@ class Check:
             assert len(g.run.deck) == len(sim.deck), (g.run.deck, sim.deck)
         else:
             assert Counter(g.run.deck) == Counter(sim.deck), (sorted(g.run.deck), sorted(sim.deck))
+
+    def _enchanted_deck(self, deck) -> Counter:
+        return Counter((str(c), enchantment(c)) for c in deck)
+
+    def enchant_relic(self, relic: str) -> None:
+        """An enchanting relic's deck prompt (FromDeckForEnchantment) through live.py's "deck" decision: the same cards on offer and
+        the same enchanted deck afterwards as the sim's."""
+        g = self.game
+        name, amount, picks, least = OBTAIN_ENCHANT[relic]
+        self.strip()
+        g.run.sync(self.client.state())
+        sim = Run(random.Random(0))
+        sim.deck, sim.relics, sim.deck_prompt = list(g.run.deck), set(), None
+        sim._enchant_queue = [(name, amount, least)]
+        assert sim._open_deck(("enchant", picks)), sim.deck
+        self.staged.append(relic)
+        self.do(f"relic {relic}", settle=1.0)
+        s = self.wait(lambda s: s["screen"] == "choice", f"{relic}'s prompt")
+        c = s["choice"]
+        assert (c["kind"], c["source"]) == ("deck", relic), c
+        assert set(c["options"]) == set(sim.deck_choices()), (sorted(set(c["options"])), sim.deck_choices())
+        model, g.run_model = g.run_model, Fixed(lambda m: int(np.flatnonzero(m[REMOVE:REMOVE + len(CARD_IDS)])[0]) + REMOVE)
+        asked = 0
+        try:
+            while True:
+                s = self.client.state()
+                if s["screen"] != "choice":
+                    break
+                g.run.sync(s)
+                c = s["choice"]
+                if sim.deck_prompt is not None:
+                    assert sorted(set(c["options"])) == sorted(sim.deck_choices()), (c["options"], sim.deck_choices())
+                    sim.deck_pick(min((x for x in sim.deck_choices() if x in c["options"] and x in CARD_INDEX), key=CARD_INDEX.get))
+                g.do_choice(c)
+                asked += 1
+                assert asked <= picks + 1, "the prompt never closed"
+        finally:
+            g.run_model = model
+        assert sim.deck_prompt is None and asked == picks, (asked, picks, sim.deck_prompt)
+        time.sleep(0.5)
+        g.run.sync(self.client.state())
+        assert self._enchanted_deck(g.run.deck) == self._enchanted_deck(sim.deck), (g.run.deck, sim.deck)
+
+    def enchant_on_obtain(self, relic: str) -> None:
+        """Pael's Claw (every Defend: Goopy) and Nutritious Soup (Basic Strikes: Tezcatara's Ember): the same deck as the sim's."""
+        g = self.game
+        self.strip()
+        g.run.sync(self.client.state())
+        sim = Run(random.Random(0))
+        sim.deck, sim.relics = list(g.run.deck), set()
+        sim.obtain(relic, "t")
+        self.staged.append(relic)
+        self.do(f"relic {relic}", settle=1.0)
+        g.run.sync(self.client.state())
+        assert self._enchanted_deck(g.run.deck) == self._enchanted_deck(sim.deck), (g.run.deck, sim.deck)
+        assert any(enchantment(c) for c in g.run.deck)
+        if relic == "PAELS_CLAW":  # a Goopy Defend in a fight: Block 5 + (1 - 1), exhausted, and the deck card's amount goes to 2
+            self.do("fight NIBBITS_WEAK", settle=0.5)
+            c = self.client.wait_for(_ready, timeout=30.0)
+            i = next(i for i, x in enumerate(c["player"]["hand"]) if x.get("enchantment") == "GOOPY")
+            block = c["player"]["block"]
+            self.client.play(i)
+            c = self.client.wait_for(lambda c: _ready(c) and len(c["player"]["exhaustPile"]) == 1, timeout=30.0)
+            assert c["player"]["block"] - block == 5 and c["player"]["exhaustPile"][0].get("enchantment") == "GOOPY", c["player"]
+            self.finish_fight()
+            deck = self.client.state()["player"]["deck"]
+            assert sorted(x.get("enchantmentAmount") for x in deck if x.get("enchantment") == "GOOPY") == [1, 1, 1, 2], deck
+
+    def enchant_reward(self, relic: str) -> None:
+        """Wing Charm (one offered card gets Swift 1) and Silken Tress (its first card reward: every card Glam 1)."""
+        g = self.game
+        self.strip()
+        self.staged.append(relic)
+        self.do(f"relic {relic}", settle=0.5)
+        self.do("fight NIBBITS_WEAK", settle=0.5)
+        self.client.wait_for(_ready, timeout=30.0)
+        self.finish_fight()
+        g.seen = set()
+        s = self.wait(lambda s: s["screen"] == "rewards", "the rewards")
+        g.run.sync(s)
+        i = next(i for i, r in enumerate(s["rewards"]) if r["type"] == "CardReward")
+        self.do(f"reward {i}", settle=0.5)
+        s = self.wait(lambda s: s["screen"] == "cardReward" and s.get("details"), "the card reward")
+        names = [c.get("enchantment") for c in s["details"]["cards"]]
+        if relic == "WING_CHARM":
+            assert names.count("SWIFT") == 1 and names.count(None) == len(names) - 1, names
+        else:
+            assert names == ["GLAM"] * len(names), names
+        model, g.run_model = g.run_model, Fixed(first_pick)
+        try:
+            g.run.sync(s)
+            g.do_card_screen(s["details"])
+        finally:
+            g.run_model = model
+        self.leave_event()
+
+    def clone_rest(self) -> None:
+        """Pael's Growth: Clone 4 on the picked card, then the CLONE rest option copies it (enchantment included), as in the sim."""
+        self.enchant_relic("PAELS_GROWTH")
+        before, after, sim = self.rest_site(lambda sim: REST_CLONE)
+        assert self._enchanted_deck(_cid(c) for c in after["player"]["deck"]) == self._enchanted_deck(sim.deck), \
+            ([_cid(c) for c in after["player"]["deck"]], sim.deck)
+        assert sum(enchantment(c) == ("CLONE", 4) for c in sim.deck) == 2
+
+    def mystic_lighter(self) -> None:
+        """Mystic Lighter: +9 on an enchanted card's powered hits (a Sharp 1 Strike: 6 + 1 + 9 into a Nibbit with no block)."""
+        env, c = self.relic_fight("MYSTIC_LIGHTER")
+        i = next(i for i, x in enumerate(c["player"]["hand"]) if x["id"] == "STRIKE_IRONCLAD")
+        self.do(f"enchant SHARP 1 {i}", settle=0.5)
+        c = self.client.combat()
+        assert c["player"]["hand"][i].get("enchantment") == "SHARP", c["player"]["hand"][i]
+        target = next(e for e in c["enemies"] if e.get("isAlive") and not e.get("block"))
+        hp = target["hp"]
+        self.client.play(i, target["combatId"])
+        c = self.client.wait_for(_ready, timeout=30.0)
+        after = next(e for e in c["enemies"] if e["combatId"] == target["combatId"])
+        assert hp - after["hp"] == 6 + 1 + 9, (hp, after["hp"])
+        self.finish_fight()
 
     def relic_fight(self, *relics: str) -> tuple:
         self.strip()
@@ -1032,6 +1153,15 @@ class Check:
         for relic in OBTAIN_DECK:
             if relic in ("PRECISE_SCISSORS", "POMANDER", "NEW_LEAF", "DOLLYS_MIRROR", "PAELS_TOOTH"):
                 self.run(f"deck prompt: {relic} ({OBTAIN_DECK[relic][0]})", lambda relic=relic: self.deck_relic(relic))
+        for relic in OBTAIN_ENCHANT:
+            if relic != "PAELS_GROWTH":  # the Clone check below takes it
+                self.run(f"enchant prompt: {relic} ({OBTAIN_ENCHANT[relic][0]})", lambda relic=relic: self.enchant_relic(relic))
+        self.run("Pael's Growth: Clone 4, then the CLONE rest option", self.clone_rest)
+        for relic in ("PAELS_CLAW", "NUTRITIOUS_SOUP"):
+            self.run(f"enchant on obtain: {relic}", lambda relic=relic: self.enchant_on_obtain(relic))
+        for relic in ("WING_CHARM", "SILKEN_TRESS"):
+            self.run(f"enchanted card reward: {relic}", lambda relic=relic: self.enchant_reward(relic))
+        self.run("Mystic Lighter: +9 on an enchanted Strike", self.mystic_lighter)
         self.run("Snecko Eye: 7 cards, costs 0-3", self.snecko_eye)
         self.run("Runic Pyramid keeps the hand", self.runic_pyramid)
         self.run("Toasty Mittens: exhaust a hand card", self.toasty_mittens)

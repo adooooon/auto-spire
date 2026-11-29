@@ -674,6 +674,8 @@ class SimCombat:
     # Carried across fights; the same dict object as Run.relic_state (pen_nib, happy_flower, tea_set ...).
     relic_state: dict = field(default_factory=dict)
     rt: dict = field(default_factory=dict)  # per-fight relic state, replaced in fight()
+    _playing: list = field(default_factory=list, repr=False)  # the copies being played (innermost last); fight() resets them
+    _copies: dict = field(default_factory=dict, repr=False)  # play id -> the copy played
     ringing: bool = False  # player's: only one card play this turn; removed at the end of it
     cards_played: int = 0  # this player turn (SlowPower's counter; RingingPower's check)
     attacks_done: int = 0  # Attacks / Skills / Powers finished this turn (AfterCardPlayed)

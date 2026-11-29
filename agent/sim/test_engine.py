@@ -3240,5 +3240,7 @@ assert costs == {0, 1, 2, 3}, costs
 c = SimCombat(rng=random.Random(1)); c.fight("MAWLER_NORMAL", ["STRIKE_IRONCLAD"] * 20 + [E("SHRUG_IT_OFF", "ROYALLY_APPROVED", 1)])
 assert "SHRUG_IT_OFF" in c.hand
 c._run_enemy_turn = lambda: None; c.player_block = 99; c.end_turn(); assert "SHRUG_IT_OFF" in c.hand  # retained
+# A SimCombat built without fight() (sim.validate's load) can play cards: the play tracking has defaults.
+assert SimCombat()._playing == [] and SimCombat()._copies == {}
 print("enchantment combat checks ok")
 print("sim self-check ok")

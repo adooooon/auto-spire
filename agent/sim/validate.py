@@ -27,7 +27,8 @@ import env as env_module
 from client import AutoSpireClient
 from env import PLAYER_POWERS, RELIC_POWERS, STS2CombatEnv, _power, _ready, parse_encounters
 
-from .cards import CARDS, CHOICE_CARDS, COLORLESS, COMMONS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, DeckCard, upgrade
+from .cards import CARDS, CHOICE_CARDS, COLORLESS, COMMONS, ENCHANTMENTS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, DeckCard, can_enchant, upgrade
+ENCHANT_AMOUNTS = {"SHARP": 3, "ADROIT": 3, "MOMENTUM": 5, "NIMBLE": 2, "SOWN": 1}  # the rest stage with amount 1
 from .potions import USABLE
 from .relics import COMBAT_RELICS
 from .engine import (frantic_escape, BRANCHES, CardCopy, ENEMY_PW, HISTORY_FIELDS, INSTANCED, MONSTERS, WRIGGLER_SLOT_OPENERS, SimClient, SimCombat,
@@ -122,6 +123,10 @@ def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, liv
     for pile, live in ((sim.hand, p["hand"]), (sim.draw_pile, reversed(p["drawPile"])), (sim.discard_pile, p["discardPile"]),
                        (sim.exhaust_pile, p["exhaustPile"])):
         for card, x in zip(pile, live):
+            if x.get("enchantment") and hasattr(card, "deck"):  # a DeckCard: the enchantment and its per-combat state
+                card.ench, card.ench_amount = x["enchantment"], x.get("enchantmentAmount") or 0
+                card.ench_state = {"disabled": x.get("enchantmentDisabled"), "glam": x.get("enchantmentDisabled"),
+                                   "momentum": x.get("enchantmentExtra") or 0}
             if x.get("replay"):
                 sim.replays[id(card)] = x["replay"]
                 sim._pinned.append(card)
@@ -337,6 +342,8 @@ def main():
                     "Bottle: it is never drunk), each drunk by the random policy")
     ap.add_argument("--relics", type=int, default=0, help="random modeled combat relics each fight starts with (added with `relic`, "
                     "taken off before the next fight)")
+    ap.add_argument("--enchant", type=int, default=0, help="enchant this many hand cards at each fight's start with the console's "
+                    "`enchant <ID> <amount> <hand-index>`, cycling through the sim's enchantments (each gets staged)")
     ap.add_argument("--upgraded", action="store_true",
                     help="decks of 4 starter cards + 6 special cards + 4 others, each upgraded with p=0.5")
     args = ap.parse_args()
@@ -379,6 +386,8 @@ def main():
     drunk_ids: set[str] = set()  # staged; potions_used: drunk
     to_stage: list[str] = []
     potions_used: set[str] = set()
+    ench_queue: list[str] = []
+    ench_staged: set[str] = set()
     for enc in encounters:
         env.encounters = [enc]
         for fight in range(args.fights):
@@ -393,6 +402,24 @@ def main():
                     client.exec(f"potion {pid}", settle=0.3)
                     drunk_ids.add(pid)
                 client.wait_for(lambda c: _ready(c) and sum(map(bool, c.get("potionSlots") or [])) == args.potions, timeout=15.0)
+            if args.enchant:  # mid-fight, so Imbued's turn-1 autoplay has passed; its bottom-of-pile start isn't checked here
+                staged_n = 0
+                for i, x in enumerate(client.combat()["player"]["hand"]):
+                    cid = x["id"] + "+" * bool(x.get("upgraded"))
+                    if staged_n >= args.enchant or x.get("enchantment") or cid not in CARDS:
+                        continue
+                    if not ench_queue:
+                        # Not CLONE (no combat effect) or GOOPY: the game's Goopy.AfterCardPlayed bumps DeckVersion.Enchantment, which
+                        # is null for a copy enchanted mid-fight (NullReferenceException, the play is lost); live_check's Pael's Claw
+                        # check covers Goopy from the deck.
+                        ench_queue += random.sample([n for n in ENCHANTMENTS if n not in ("CLONE", "GOOPY")], len(ENCHANTMENTS) - 2)
+                    name = next((n for n in ench_queue if can_enchant(cid, n)), None)
+                    if name is None:
+                        continue
+                    ench_queue.remove(name)
+                    client.exec(f"enchant {name} {ENCHANT_AMOUNTS.get(name, 1)} {i}", settle=0.3)
+                    ench_staged.add(name)
+                    staged_n += 1
             action = played = ""
             hand = []
             try:
@@ -448,7 +475,8 @@ def main():
                     action = "end" if end else f"play {idx}" if pslot is None else f"potion {pslot} {played}"
                     action += "" if tgt is None else f" @{tgt['modelId']}"
                     prev = sim
-                    sim = load(c, logs, prev, live_costs=snecko == c["round"] or "SNECKO_EYE" in (c.get("simRelics") or ()))
+                    sim = load(c, logs, prev, live_costs=snecko == c["round"] or "SNECKO_EYE" in (c.get("simRelics") or ())
+                               or any(x.get("enchantment") == "SLITHER" for x in c["player"]["hand"]))  # Slither: a random cost on draw
                     if pslot is not None:
                         potions_used.add(played)
                         snecko = c["round"] if played == "SNECKO_OIL" else snecko
@@ -499,6 +527,8 @@ def main():
           f"{sorted(set(UNCOMMONS + RARES) - played_ids)}")
     if args.upgraded:
         print(f"upgraded special cards never played: {sorted({c + '+' for c in SPECIAL} - played_ids)}")
+    if args.enchant:
+        print(f"enchantments staged: {sorted(ench_staged)}; never staged: {sorted(set(ENCHANTMENTS) - {'CLONE', 'GOOPY'} - ench_staged)}")
     if args.potions:
         print(f"potions drunk: {len(potions_used)}; staged but never drunk: {sorted(drunk_ids - potions_used)}; "
               f"never staged: {sorted(set(DRINKABLE) - drunk_ids)}")

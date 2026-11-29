@@ -20,9 +20,10 @@ from sb3_contrib import MaskablePPO
 
 from client import AutoSpireClient
 from env import CARD_IDS, STS2CombatEnv, _encode, _ready
-from run_env import (ANCIENT, ANCIENTS, CARD_INDEX, DRINK, EVENT, PATH, PICK, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_SKIP, REMOVE, REST, REST_KINDLE, REST_OPTIONS, SHOP, SHOP_COLORLESS_ACTION,
+from run_env import (ANCIENT, ANCIENTS, CARD_INDEX, DRINK, EVENT, PATH, PICK, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_SKIP, REMOVE, REST, REST_CLONE, REST_KINDLE, REST_OPTIONS, ENCHANT_DONE, SHOP, SHOP_COLORLESS_ACTION,
                      SHOP_LEAVE, SHOP_POTION, SHOP_RELIC, SHOP_REMOVE, SMITH, RunPolicyEnv, drink_slot, potion_take_slot)
-from sim.act import OBTAIN_DECK, SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop
+from sim.act import OBTAIN_DECK, OBTAIN_ENCHANT, SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop
+from sim.cards import enchanted
 from sim.events import MODELED_EVENTS
 from sim.map import Node
 from sim.potions import USABLE
@@ -48,6 +49,7 @@ class LiveRun:
         self.ancient_opts = []
         self.deck_prompt = None  # (kind, picks left) of a relic's open deck prompt, and the base ids it offers
         self.deck_ids = []
+        self.enchant_offer, self.enchant_min, self._enchant_picks = None, 0, 0  # an enchant prompt's (name, amount), min, picks made
 
     def sync(self, state: dict) -> None:
         p = state["player"]
@@ -83,8 +85,9 @@ class LiveRun:
 
 
 def _cid(card: dict) -> str:
-    """The sim's id for a card in /state: "X+" when upgraded."""
-    return card["id"] + "+" * bool(card.get("upgraded"))
+    """The sim's id for a card in /state: "X+" when upgraded, carrying its enchantment if it has one."""
+    cid = card["id"] + "+" * bool(card.get("upgraded"))
+    return enchanted(cid, card["enchantment"], card.get("enchantmentAmount") or 0) if card.get("enchantment") else cid
 
 
 def _removal_index(options: list[str], upgraded: list[bool], card: str | None) -> int:
@@ -318,9 +321,10 @@ class LiveGame:
         self.run.rest_opts = d["options"]
         a = self.ask("rest")
         self.run.rest_opts = []
-        print(f"  rest ({self.run.hp}/{self.run.max_hp} HP): " + ("Kindle" if a == REST_KINDLE else f"Smith {CARD_IDS[a - SMITH]}" if a >= SMITH else REST_OPTIONS[a - REST]))
-        if a == REST_KINDLE:
-            self.act("rest KINDLE")
+        print(f"  rest ({self.run.hp}/{self.run.max_hp} HP): " + ("Kindle" if a == REST_KINDLE else "Clone" if a == REST_CLONE
+              else f"Smith {CARD_IDS[a - SMITH]}" if a >= SMITH else REST_OPTIONS[a - REST]))
+        if a in (REST_KINDLE, REST_CLONE):
+            self.act("rest " + ("KINDLE" if a == REST_KINDLE else "CLONE"))
             return
         if a < SMITH:
             self.act(f"rest {REST_OPTIONS[a - REST]}")
@@ -331,12 +335,22 @@ class LiveGame:
 
     def do_choice(self, choice: dict) -> None:
         options = choice["options"]
-        kind = OBTAIN_DECK.get(choice.get("source"), (None,))[0] if choice["kind"] == "deck" else None
+        ench = OBTAIN_ENCHANT.get(choice.get("source")) if choice["kind"] == "deck" else None
+        kind = "enchant" if ench else OBTAIN_DECK.get(choice.get("source"), (None,))[0] if choice["kind"] == "deck" else None
         base = [o for o in options if o in CARD_INDEX]
         if kind and base:  # a relic's prompt: the run model picks one card at a time
-            self.run.deck_prompt, self.run.deck_ids = (kind, choice.get("left") or 1), list(dict.fromkeys(base))
-            card = CARD_IDS[self.ask("deck") - REMOVE]
-            self.run.deck_prompt, self.run.deck_ids = None, []
+            left = choice.get("left") or 1
+            if ench:  # FromDeckForEnchantment: the offered cards are the enchantable ones; choose_done ends a 0-min prompt early
+                name, amount, picks, least = ench
+                self.run.enchant_offer, self.run.enchant_min, self.run._enchant_picks = (name, amount), least, picks - left
+            self.run.deck_prompt, self.run.deck_ids = (kind, left), list(dict.fromkeys(base))
+            a = self.ask("deck")
+            self.run.deck_prompt, self.run.deck_ids, self.run.enchant_offer = None, [], None
+            if a == ENCHANT_DONE:
+                print(f"  {choice['source']} (enchant): done")
+                self.act("choose_done")
+                return
+            card = CARD_IDS[a - REMOVE]
             i = _removal_index(options, choice.get("upgraded") or [False] * len(options), card)
             print(f"  {choice['source']} ({kind}): {options[i]}")
             self.act(f"choose_deck {i}")

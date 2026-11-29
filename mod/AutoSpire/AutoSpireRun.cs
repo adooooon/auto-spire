@@ -195,7 +195,8 @@ internal static class RunBridge
         if (cards == null || alts == null) return null;  // the private fields moved: live.py then falls through
         return new
         {
-            cards = cards.Select(c => new { id = c.Card.Id.Entry, upgraded = c.Card.IsUpgraded }).ToList(),
+            cards = cards.Select(c => new { id = c.Card.Id.Entry, upgraded = c.Card.IsUpgraded,  // + Wing Charm's / Silken Tress's enchantment
+                enchantment = c.Card.Enchantment?.Id.Entry, enchantmentAmount = c.Card.Enchantment?.Amount ?? 0 }).ToList(),
             alts = alts.Select(a => a.OptionId).ToList(),
         };
     }
