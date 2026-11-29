@@ -741,6 +741,19 @@ Neow (Act 1) and Act 2's Ancient each offer 3 relics, all of `RelicRarity.Ancien
 - **Partly modeled:** Silken Tress loses all gold but its Glam is left out. Prismatic Gem gives its energy but not its extra card pools. Scroll Boxes takes a random one of its 2 bundles instead of asking. Orobas's "other character" draw is a placeholder (the draw is made, the character isn't used).
 - **2026-11-20 patch rules** (the shipped game is newer than `decompiled/`): Seal of Gold gives 3 gold per energy. Toasty Mittens is a turn-start prompt after the draw (exhaust a hand card of your choice, then +1 Strength). Unsettling Lamp: a target with Artifact doesn't count as the first debuff. Pendulum counts in `BeforeHandDraw` and adds its card in `ModifyHandDraw`. Lasting Candy's counter moves in `BeforeCombatRewardOffered`, after the reward set is populated, and the extra Power comes on odd counts (the 2nd, 4th ... card reward). Brightest Flame loses 2 Max HP; Relax gives 16 Block (18 upgraded).
 
+## The 2026-11-20 patch: cards, powers and encounters
+
+What the 2026-11-20 build changed among the cards, powers and encounters the sim models (the full file-by-file triage, including what turned out cosmetic, is in `docs/superpowers/specs/2026-11-28-patch-resync-design.md`; relic, Neow and Ancient changes are under "Relics, Neow and Ancients"). Values are base / upgraded.
+
+- **Numbers:** Colossus Block 4 / 7; Crimson Mantle 7 / 10; Demon Form Strength 3 / 4; Giant Rock 20 / 24; Howl from Beyond 18 / 24; Mangle 20 / 26 (Strength loss 10 / 15 as before); Pact's End 18 / 24; Rampage 10, Increase +5 / +10; Rend costs 1, 10 + 5 per debuff / 12 + 8; Setup Strike 7 damage + 3 Strength / 9 + 4; Taunt Block 6 / 7 (Vulnerable 1 / 2).
+- **Expect a Fight** (rebuilt): cost 3; gain Block = 15 + 5 × max(0, Strength), upgraded 16 + 8 ×, as card Block (`CalculatedBlockVar`, Move: Dexterity and Frail apply). It no longer gains energy or applies NoEnergyGainPower.
+- **Forgotten Ritual:** gains 3 / 4 energy unconditionally (no "a card was exhausted this turn" check).
+- **Rarity:** Bloodletting, Cruelty and Salvo are Uncommon; Dominate and Splash are Rare; Taunt is Common.
+- **RegenPower** heals in `BeforeSideTurnEndEarly` (inside `Hook.BeforeSideTurnEnd`, `CombatManager.cs:1559`), before the in-hand turn-end effects (Burn, Decay, Regret, ...); it used to heal in `AfterSideTurnEnd`, after them.
+- **JugglingPower** clones the 3rd Attack of the turn in `BeforeCardPlayed`, so the clone is in hand while that Attack resolves (a third-Attack Fiend Fire exhausts its own clone); it used to be `AfterCardPlayed`.
+- **Encounter tags** (used by `AddWithoutRepeatingTags` so similar fights don't follow each other): Slithering Strangler {Jaxfruit, Slimes} (had none), Snapping Jaxfruit {Mushroom, Jaxfruit} (was {Mushroom}).
+- **Tough Egg** hatchlings roll `NextInt(19, 22 + 1)`: 22 is now reachable.
+
 ## File structure
 
 ### PCK contents

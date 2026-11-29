@@ -104,4 +104,20 @@ Brightest Flame (2 Max HP) and Relax (16 Block) were already re-synced in plan 2
 
 ## Results
 
-(Filled in after the eval.)
+The r2c pair (`ppo_sts2_sim_r2c_b_final` + `ppo_sts2_sim_r2c_run_final`), unchanged, on the re-synced sim (branch `resync` at 9fb0173). Same commands as the 2026-11-24 results (`run.py ... --runs 500 --n 16`, `boss_report.py ... --runs 1500 --n 16`), both exit 0, `stuck=0`. Logs: `~/projects/sts2-rl-bot/auto-spire/.superpowers/resync/eval500.log` and `boss_report.log`; boss records in `.superpowers/queue/boss_analysis_resync.jsonl`.
+
+| Sim | Act 1 | Act 2 | Avg floor | Relics | Died: A1 boss / A2 monster / A2 elite / A2 boss |
+|---|---|---|---|---|---|
+| Pre-patch cards and monsters (2026-11-24) | 91.2% | 39.2% | 13.8 | 6.38 | 34 / 56 / 37 / 167 |
+| Re-synced (2026-11-28) | 91.2% | 38.6% | 14.0 | 6.42 | 35 / 40 / 35 / 188 |
+
+| Boss | 2026-11-24 won | Re-synced won |
+|---|---|---|
+| Kaiser Crab | 146 / 343 (43%) | 153 / 367 (42%) |
+| Knowledge Demon | 239 / 398 (60%) | 200 / 390 (51%) |
+| The Insatiable | 221 / 342 (65%) | 219 / 342 (64%) |
+| All | 606 / 1,083 (56%) | 572 / 1,099 (52%) |
+
+- Act 1 and Act 2 clear barely move (Act 2 −0.6 points, inside noise). Runs reach the Act 2 boss a little more often (Act 2 monster deaths 56 → 40) and lose there a little more often.
+- The boss drop is Knowledge Demon (−9 points, about 2.5 standard errors); Kaiser Crab and The Insatiable are unchanged. Its own file didn't change. The rarity shifts changed the decks that reach it: Dominate (now Rare) is in 20% of Knowledge Demon decks against 42% before, and those decks won 74% / 65%; Taunt (now Common, 6 Block) is in 72% against 35%. The run policy still drafts by the old odds, so a retrain should recover part of this.
+- No card the re-sync changed shows a live mismatch (Task 4 in `docs/modding-approach.md`).

@@ -280,7 +280,7 @@ Same eval as before (`run.py --model models/ppo_sts2_sim_boss_g4.zip --maps gene
 - **Act 1 rule met.** 93.4% is above the 89.8% floor (0.4 points under 2b's 93.8%, inside noise). The part 2c row also has 3 Act 1 elite and 4 Act 1 monster deaths.
 - Act 2 clear rose from 7.8% to 18.4%. The run model is untrained on the Ancient decision, so its zero logits take option 0 at every Ancient (Neow's option 0 across seeds 0-499: Winged Boots 52 (inert), Scroll Boxes 34, Kaleidoscope 34, Arcane Scroll 33, Fishing Rod 32, Neow's Torment 32, Golden Pearl 32, Phial Holster 30, Lost Coffer 27, Precise Scissors 25, Lead Paperweight 25, Booming Conch 24, New Leaf 24, Pomander 21, Stone Humidifier 19, Small Capsule 18, Lava Rock 14, Nutritious Oyster 13, Neow's Talisman 11). Runs now hold 5.66 relics against 3.31, and the extra ones are free Neow and Act 2 Ancient relics, which the game gives too. No single relic accounts for the rise (Paels Flesh, held at 109 boss fights, won 40% against 30% overall). The retrain will show how much of it holds.
 
-- **Patch scope.** Relics, Neow and the Ancients follow the game's 2026-11-20 patch, but cards and monsters are not re-synced (they come from the pre-patch decompile of 2026-09-15), so the sim lags the live game there.
+- **Patch scope.** Relics, Neow and the Ancients follow the game's 2026-11-20 patch; cards and monsters were still pre-patch here (the 2026-09-15 decompile). They were re-synced on 2026-11-28: see `2026-11-28-patch-resync-design.md`.
 - **Final-review fixes postdate these numbers.** The 500-run results above predate the final-review fixes: Glass Eye no longer rolls upgrades (the game never did), Brightest Flame (loses 2 Max HP) and Relax (16 Block) are re-synced to the patched game, and the Entropic Brew hang under Sozu is fixed. A 100-run sanity eval of the same pair (`--runs 100 --n 16`, exit 0, `stuck=0`) gave Act 1 89.0%, Act 2 18.0%, avg floor 13.6; 100 runs have about 3 points of noise, so 89.0% against the 89.8% floor is not distinguishable from the 93.4% above. A 500-run re-eval at the fixed head (70691b0, same flags as above) settled it: Act 1 93.4%, Act 2 18.6%, avg floor 13.1, `stuck=0`, relics/run 5.67. That is the same as before the fixes.
 
 Boss analysis (`boss_report.py` on the grown pair, 1,500 runs, 917 boss fights in `~/projects/sts2-rl-bot/auto-spire/.superpowers/queue/boss_analysis_g4.jsonl`, exit 0):
@@ -331,7 +331,7 @@ Boss analysis (`boss_report.py`, 1,500 runs, 1,083 boss fights in `~/projects/st
 - Success 1 (win more than half of the Act 2 boss fights) is met: 606 of 1,083 (56%). Its guard holds: 363 of 500 eval runs reach the Act 2 boss (117 before) and Act 2 clear is 39.2% (2.2% before). In the 500-run eval the bot wins 196 of 363 boss fights (54%). Kaiser Crab stays the hardest at 43%. Success 2 (staged real-game boss fights) is not run.
 - Won against lost fights (averages at arrival): HP 92% against 83% of max, potions held 1.85 against 1.41, used 1.62 against 1.38; decks are alike (23.9 against 24.1 cards, 28% against 26% upgraded).
 - Arrival HP rose to 73.5 to 74.7 of about 84 (g4: 69.6 to 70.4), and 26% to 28% of deck cards are upgraded (g4: 22%).
-- Cards and monsters are still pre-patch (see Part 2c results), so these are sim results against the 2026-09-15 card and monster rules.
+- Cards and monsters were still pre-patch for this retrain (see Part 2c results); the re-evaluation on the re-synced sim is in `2026-11-28-patch-resync-design.md`.
 
 ## Not in scope
 
