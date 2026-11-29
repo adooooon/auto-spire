@@ -1240,6 +1240,11 @@ class SimCombat:
                     self.relic_state["pen_nib"] = (self.relic_state.get("pen_nib", 0) + 1) % 10
                     if not self.relic_state["pen_nib"]:
                         self.rt["pen_play"] = self._play_id
+                # JugglingPower.BeforeCardPlayed (2026-11-20; was AfterCardPlayed): the 3rd Attack this turn adds its
+                # clone(s) to hand before it resolves.
+                if self.pw.get("JugglingPower") and self.attack_plays == 3:
+                    for _ in range(self.pw["JugglingPower"]):
+                        self._add_to_hand(card.id)  # CreateClone
             outer, self._rupture = self._rupture, 0
             self._effect_depth += 1
             try:
@@ -1288,9 +1293,6 @@ class SimCombat:
             self.powers_done += 1
         if attack and self.pw.get("RagePower"):
             self._gain_block(self.pw["RagePower"])
-        if attack and self.pw.get("JugglingPower") and self.attack_plays == 3:  # 3rd Attack this turn
-            for _ in range(self.pw["JugglingPower"]):
-                self._add_to_hand(card.id)  # CreateClone
         self._gain_strength(owed)
         if self.rt.pop("curl", None):  # CurlUpPower.AfterCardPlayed
             for e in self._hittable():
@@ -2594,6 +2596,11 @@ class SimCombat:
         orichalcum = "ORICHALCUM" in R and self.player_block <= 0
         if self.pw.get("PlatingPower"):
             self._gain_block(self.pw["PlatingPower"])
+        # RegenPower.BeforeSideTurnEndEarly (2026-11-20; was AfterSideTurnEnd): heal, then decrement, before the
+        # in-hand turn-end effects. ponytail: placed after Plating (both Early); listener order between them assumed.
+        if self.pw.get("RegenPower"):
+            self.heal(self.pw["RegenPower"])
+            self._decrement("RegenPower")
         for bomb in list(self.inst.get("TheBombPower", ())):  # BeforeSideTurnEnd: [turns, damage]
             if bomb[0] > 1:
                 bomb[0] -= 1
@@ -2676,9 +2683,6 @@ class SimCombat:
         self.temp_dexterity = 0
         if self.pw.get("RitualPower"):  # AfterSideTurnEnd: Strength (Mazaleth's Gift)
             self._gain_strength(self.pw["RitualPower"])
-        if self.pw.get("RegenPower"):  # AfterSideTurnEnd: heal, then decrement
-            self.heal(self.pw["RegenPower"])
-            self._decrement("RegenPower")
         for name in TURN_POWERS:
             self.pw.pop(name, None)
         self._decrement("RetainHandPower")  # AfterSideTurnEnd

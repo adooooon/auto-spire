@@ -3163,4 +3163,20 @@ def test_turn_prompt_with_entropy():
 
 test_turn_prompt_with_entropy()
 print("plan 2c task 2 checks ok")
+# RegenPower.BeforeSideTurnEndEarly (2026-11-20): heals in Hook.BeforeSideTurnEnd (CombatManager.cs:1559),
+# before DoTurnEnd's in-hand effects (Burn 2). Was AfterSideTurnEnd, after them.
+c = solo(["BURN"]); c._run_enemy_turn = lambda: None
+c.player_hp, c.player_block, c.pw["RegenPower"] = 2, 0, 3
+c.end_turn()
+assert c.in_combat and c.player_hp == 2 + 3 - 2 and c.pw["RegenPower"] == 2, (c.in_combat, c.player_hp, c.pw.get("RegenPower"))
+# JugglingPower.BeforeCardPlayed (2026-11-20): the 3rd Attack's clone is in hand before the card resolves,
+# so a third-Attack Fiend Fire exhausts its own clone.
+c = big(solo(["STRIKE_IRONCLAD", "STRIKE_IRONCLAD", "FIEND_FIRE", "DEFEND_IRONCLAD"])); c.energy = 10; c.pw["JugglingPower"] = 1
+c.play_card(0, 1); c.play_card(0, 1); c.play_card(0, 1)
+assert c.hand == [] and "FIEND_FIRE" in c.exhaust_pile and c.exhaust_pile.count("DEFEND_IRONCLAD") == 1, (c.hand, c.exhaust_pile)
+# ToughEgg.cs (2026-11-20): hatchlings roll NextInt(19, 22 + 1), 19-22 inclusive (the sim already did).
+hatched = set()
+for s_ in range(200):
+    c = solo([], seed=s_); e = c.enemies[0]; c._move_effect(e, "hatch"); hatched.add(e.hp)
+assert hatched == {19, 20, 21, 22}, hatched
 print("sim self-check ok")

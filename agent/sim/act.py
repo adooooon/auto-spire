@@ -59,7 +59,8 @@ ALL_BOSSES = BOSSES + HIVE_BOSSES
 NORMALS = tuple(e for e in ENCOUNTERS if e not in WEAK + ELITES + BOSSES)
 TAGS = {"NIBBITS_WEAK": {"Nibbit"}, "SLIMES_WEAK": {"Slimes"}, "SHRINKER_BEETLE_WEAK": {"Shrinker"},  # EncounterModel.Tags
         "FUZZY_WURM_CRAWLER_WEAK": {"Crawler"}, "SLIMES_NORMAL": {"Slimes"}, "OVERGROWTH_CRAWLERS": {"Crawler", "Shrinker"},
-        "FLYCONID_NORMAL": {"Mushroom", "Slimes"}, "SNAPPING_JAXFRUIT_NORMAL": {"Mushroom"},
+        "FLYCONID_NORMAL": {"Mushroom", "Slimes"}, "SNAPPING_JAXFRUIT_NORMAL": {"Mushroom", "Jaxfruit"},
+        "SLITHERING_STRANGLER_NORMAL": {"Jaxfruit", "Slimes"},  # 2026-11-20 tags
         "BOWLBUGS_WEAK": {"Workers"}, "BOWLBUGS_NORMAL": {"Workers"}, "SLUMBERING_BEETLE_NORMAL": {"Workers"},
         "CHOMPERS_NORMAL": {"Chomper"}, "EXOSKELETONS_WEAK": {"Exoskeletons"}, "EXOSKELETONS_NORMAL": {"Exoskeletons"}}
 
