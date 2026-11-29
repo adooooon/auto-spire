@@ -64,17 +64,15 @@ ANCIENT_RELICS = frozenset(NEOW_CURSE + NEOW_POSITIVE + tuple(r for pair in NEOW
                            + tuple(r for relics, *_ in DARV_SETS for r in relics))
 # ponytail: relics that need a system the sim lacks. They are left out of RELICS (so never bought or modeled) but the game's
 # offers (Neow, Ancients, shops, rewards) still list them, so picking one is never better than in the game.
-# Missing: enchantments (Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw,
-# Pael's Growth, Nutritious Soup), multi-option rests (Miniature Tent), other characters' card pools (Kaleidoscope, Sea Glass), free
+# Missing: multi-option rests (Miniature Tent), other characters' card pools (Kaleidoscope, Sea Glass), free
 # travel (Winged Boots), extra turns (Pael's Eye), pets (Pael's Legion), map changes (Golden Compass), wax relics (Toy Box), quest and
 # the Dowsing quest card and the Ambergris potion. Dowsing Rod (DowsingRod.cs:21) adds an unplayable quest card
 # that Dowsing.cs transforms into Abundance after 5 Unknown rooms: a dead card for a while, then a card; inert gives neither, and the
 # game's net is a gain, so inert is no easier. Neow's Sacrifice (NeowsSacrifice.cs:27-30) gives Ambergris (heal 50%) and the Guilty
 # curse; the sim adds the Guilty curse (OBTAIN_CARDS) and leaves the heal out, so it is harder.
 INERT_RELICS = frozenset({
-    "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "MYSTIC_LIGHTER", "MINIATURE_TENT",
-    "KALEIDOSCOPE", "WINGED_BOOTS", "SEA_GLASS", "ELECTRIC_SHRYMP", "PAELS_CLAW", "PAELS_GROWTH", "PAELS_EYE", "PAELS_LEGION",
-    "NUTRITIOUS_SOUP", "GOLDEN_COMPASS", "TOY_BOX", "DOWSING_ROD", "NEOWS_SACRIFICE",
+    "MINIATURE_TENT", "KALEIDOSCOPE", "WINGED_BOOTS", "SEA_GLASS", "PAELS_EYE", "PAELS_LEGION", "GOLDEN_COMPASS", "TOY_BOX",
+    "DOWSING_ROD", "NEOWS_SACRIFICE",
 })
 # The relics whose effect is in sim/act.py (on obtain, rewards, rest sites, gold, potions), not in a fight. The rest of RELICS
 # are mostly combat ones; the pre-2c run relics (shop, rest, gold) are in neither set.
@@ -86,6 +84,8 @@ RUN_RELICS = frozenset({
     "CALLING_BELL", "DUSTY_TOME", "ECTOPLASM", "SOZU", "BLACK_STAR", "PANDORAS_BOX", "DINGY_RUG", "LASTING_CANDY",
     "DOLLYS_MIRROR", "NEW_LEAF", "POMANDER", "PRECISE_SCISSORS", "PRECARIOUS_SHEARS", "EMPTY_CAGE", "BIIIG_HUG", "YUMMY_COOKIE",
     "ASTROLABE", "SCROLL_BOXES", "NEOWS_BONES",
+    "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "PAELS_CLAW", "PAELS_GROWTH", "ELECTRIC_SHRYMP",
+    "NUTRITIOUS_SOUP",  # enchantments (plan 2026-11-28-enchantments); Mystic Lighter's effect is in combat
 })
 # The relics with an effect inside a fight (the combat env's random relics draw only from these).
 COMBAT_RELICS = frozenset({

@@ -222,7 +222,7 @@ for seed in range(200):
     stocked |= set(s.relics)
 assert stocked & INERT_RELICS
 run = Run(random.Random(9))
-run.shop = Shop([None] * 5, [0] * 5, 75, relics=["ANCHOR", "KIFUDA", None], relic_prices=[175, 175, 0])
+run.shop = Shop([None] * 5, [0] * 5, 75, relics=["ANCHOR", "MINIATURE_TENT", None], relic_prices=[175, 175, 0])
 run.gold = 174
 for k, g in ((0, 174), (1, 500)):  # too poor; unmodeled
     run.gold = g
@@ -1204,11 +1204,54 @@ def test_transform_skips_changed_copies():
     r.deck_pick("BASH"); assert r.deck == ["BASH+"] and r.deck_prompt is None and r.tooth == ["BASH"]
 
 
+def test_enchant_relics():
+    """Plan 2026-11-28-enchantments Task 3: Models.Relics/<Name>.cs AfterObtained / reward hooks, CloneRestSiteOption."""
+    from sim.cards import enchantment
+    from sim.engine import SimCombat
+    from sim.relics import INERT_RELICS
+    new = {"GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "MYSTIC_LIGHTER", "PAELS_CLAW",
+           "PAELS_GROWTH", "ELECTRIC_SHRYMP", "NUTRITIOUS_SOUP"}
+    assert not new & INERT_RELICS and len(INERT_RELICS) == 10
+    r = got("GNARLED_HAMMER"); assert r.next_reward() == ("deck", ("enchant", 3))
+    assert r.enchant_offer == ("SHARP", 3) and r.enchant_min == 0 and set(r.deck_choices()) == {"STRIKE_IRONCLAD", "BASH"}
+    r.deck_pick("BASH"); r.deck_done()
+    assert r.deck_prompt is None and [enchantment(c) for c in r.deck if c == "BASH"] == [("SHARP", 3)]
+    r = got("KIFUDA"); r.next_reward(); assert r.enchant_offer == ("ADROIT", 3) and r.enchant_min == 0
+    for _ in range(3):
+        r.deck_pick("DEFEND_IRONCLAD")
+    assert r.deck_prompt is None and sum(enchantment(c) == ("ADROIT", 3) for c in r.deck) == 3  # a plain copy each time
+    r = got("PUNCH_DAGGER"); r.next_reward(); assert r.enchant_offer == ("MOMENTUM", 5) and r.enchant_min == 1
+    r.deck_pick("STRIKE_IRONCLAD"); assert r.deck_prompt is None
+    r.upgrade_card("STRIKE_IRONCLAD")  # Smith keeps the enchantment, whichever copy it takes
+    assert sum(enchantment(c) == ("MOMENTUM", 5) for c in r.deck) == 1
+    r = got("ROYAL_STAMP"); r.next_reward(); assert r.enchant_offer == ("ROYALLY_APPROVED", 1)
+    assert set(r.deck_choices()) == {"STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "BASH"}
+    r = got("ELECTRIC_SHRYMP"); r.next_reward(); assert r.enchant_offer == ("IMBUED", 1) and set(r.deck_choices()) == {"DEFEND_IRONCLAD"}
+    r = got("PAELS_CLAW"); assert all(enchantment(c) == ("GOOPY", 1) for c in r.deck if c == "DEFEND_IRONCLAD")
+    r = got("NUTRITIOUS_SOUP"); assert all(enchantment(c) == ("TEZCATARAS_EMBER", 1) for c in r.deck if c == "STRIKE_IRONCLAD")
+    r.obtain("PRECISE_SCISSORS", "t"); r.next_reward(); assert "STRIKE_IRONCLAD" not in r.deck_choices()  # Eternal now
+    r = got("PAELS_GROWTH"); r.next_reward(); assert r.enchant_offer == ("CLONE", 4); r.deck_pick("BASH")
+    assert "CLONE" in r.rest_options()
+    n = len(r.deck); r.rest("CLONE"); assert len(r.deck) == n + 1 and sum(enchantment(c) == ("CLONE", 4) for c in r.deck) == 2
+    r = got(); r.deck = ["DEFEND_IRONCLAD"] * 4; r.obtain("PUNCH_DAGGER", "t")
+    assert r.next_reward() is None and r.deck_prompt is None and "PUNCH_DAGGER" in r.relics  # nothing eligible: no prompt
+    r = got("WING_CHARM"); assert sum(enchantment(c) == ("SWIFT", 1) for c in r.offer()) == 1
+    r = got("SILKEN_TRESS"); assert all(enchantment(c) == ("GLAM", 1) for c in r.offer())
+    assert all(enchantment(c) is None for c in r.offer())  # the first card reward only
+    # Goopy's growth reaches the run's deck card (Goopy.AfterCardPlayed: DeckVersion.Enchantment.Amount++), fight after fight.
+    r = got("PAELS_CLAW"); d0 = next(c for c in r.deck if c == "DEFEND_IRONCLAD")
+    for want in (2, 3):
+        c = SimCombat(rng=random.Random(0)); c.fight("MAWLER_NORMAL", r.deck)
+        g = next(x for x in c.draw_pile + c.hand if getattr(x, "src", None) is d0)
+        c.hand, c.energy = [g], 3; c.play_card(0)
+        assert enchantment(d0) == ("GOOPY", want), enchantment(d0)
+
+
 for _t in (test_relic_coverage, test_max_hp_and_gold, test_card_adds, test_transform, test_bag_relics, test_lava_rock,
            test_silver_crucible, test_fishing_rod, test_paels_tooth, test_pumpkin_candle, test_card_offers, test_deck_prompts,
            test_potion_cap, test_sozu_after_phial, test_touch_of_orobas, test_neow_options, test_seeds_unchanged,
            test_act2_ancient_odds, test_ancient_deck_options, test_choose_ancient, test_deck_prompt_shortfalls,
-           test_next_reward_bundle, test_neows_bones, test_transform_skips_changed_copies):
+           test_next_reward_bundle, test_neows_bones, test_transform_skips_changed_copies, test_enchant_relics):
     _t()
 print("plan 2c task 4 checks ok")
 from sim.act import TAGS  # noqa: E402

@@ -8,7 +8,8 @@ import random
 import zlib
 from dataclasses import dataclass, field
 
-from .cards import CARDS, COLORLESS, COMMONS, CURSE_POOL, ETERNAL, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, starter_deck, upgrade
+from .cards import (CARDS, COLORLESS, COMMONS, CURSE_POOL, ETERNAL, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, can_enchant,
+                    enchanted, enchantment, keywords, starter_deck, upgrade)
 from .engine import ENCOUNTERS, HIVE_BOSSES, HIVE_ELITES, HIVE_NORMALS, HIVE_WEAK, PLAYER_MAX_HP
 from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS
 from .map import ActMap, Node, generate_map
@@ -45,6 +46,10 @@ OBTAIN_GOLD = {"GOLDEN_PEARL": 150, "CURSED_PEARL": 333}
 OBTAIN_DECK = {"PRECISE_SCISSORS": ("remove", 1), "EMPTY_CAGE": ("remove", 2), "PRECARIOUS_SHEARS": ("remove", 2),
                "BIIIG_HUG": ("remove", 4), "POMANDER": ("upgrade", 1), "YUMMY_COOKIE": ("upgrade", 4), "NEW_LEAF": ("transform", 1),
                "ASTROLABE": ("transform+", 3), "DOLLYS_MIRROR": ("clone", 1), "PAELS_TOOTH": ("store", 5)}
+# Enchanting deck prompts (Models.Relics/<Name>.cs AfterObtained: FromDeckForEnchantment): (enchantment, amount, picks, min picks).
+OBTAIN_ENCHANT = {"GNARLED_HAMMER": ("SHARP", 3, 3, 0), "KIFUDA": ("ADROIT", 3, 3, 0), "PUNCH_DAGGER": ("MOMENTUM", 5, 1, 1),
+                  "ROYAL_STAMP": ("ROYALLY_APPROVED", 1, 1, 1), "PAELS_GROWTH": ("CLONE", 4, 1, 1),
+                  "ELECTRIC_SHRYMP": ("IMBUED", 1, 1, 1)}
 SHEARS_DAMAGE = 16  # PrecariousShears: Unpowered, after its 2 removals
 KINDLE = 5  # PumpkinCandle.kindleAmount
 GLASS_EYE = ("COMMON", "COMMON", "UNCOMMON", "UNCOMMON", "RARE")
@@ -372,6 +377,10 @@ class Run:
         self.bridge_card: int | None = None  # Slippery Bridge: deck index of the card at risk
         self.bridge_skipped: set[int] = set()
         self.deck_prompt: tuple[str, int] | None = None  # the open deck prompt: (kind, picks left)
+        self.enchant_offer: tuple[str, int] | None = None  # an open "enchant" prompt's (enchantment, amount)
+        self.enchant_min = 0  # ... and how many picks it needs before it can be closed (deck_done)
+        self._enchant_queue: list[tuple[str, int, int]] = []  # queued enchant prompts' (enchantment, amount, min), in order
+        self._enchant_picks = 0
         self._transformed: list[int] = []  # deck indices a transform prompt has already changed
         self.ancient: str | None = "NEOW"  # the Ancient whose 3 options (ancient_opts) wait for choose_ancient
         self.ancient_opts: list[str] = ancient_options("NEOW", self._ancient_rng("NEOW"), self)
@@ -387,19 +396,27 @@ class Run:
     def deck_choices(self) -> list[str]:
         """Base ids the open prompt accepts (deck order, no repeats): not Eternal for remove / store / transform, upgradable for
         upgrade and store, any non-Eternal card for clone."""
-        kind = self.deck_prompt[0]
         out = []
         for i, c in enumerate(self.deck):
             b = base_id(c)
-            if b in ETERNAL or b in out or (kind.startswith("transform") and i in self._transformed):
-                continue
-            if kind in ("upgrade", "store") and c not in UPGRADABLE:
-                continue
-            out.append(b)
+            if b not in out and self._qualifies(i, c):
+                out.append(b)
         return out
+
+    def _qualifies(self, i: int, c: str) -> bool:
+        """Whether deck copy i can be picked by the open prompt."""
+        kind = self.deck_prompt[0]
+        if kind == "enchant":
+            return can_enchant(c, self.enchant_offer[0])
+        if base_id(c) in ETERNAL or "Eternal" in keywords(c) or (kind.startswith("transform") and i in self._transformed):
+            return False
+        return not (kind in ("upgrade", "store") and c not in UPGRADABLE)
 
     def _open_deck(self, prompt: tuple[str, int]) -> bool:
         """Open a deck prompt; False (and closed again) if nothing qualifies."""
+        if prompt[0] == "enchant":
+            name, amount, self.enchant_min = self._enchant_queue.pop(0)
+            self.enchant_offer, self._enchant_picks = (name, amount), 0
         self.deck_prompt, self._transformed = prompt, []
         if not self.deck_choices():
             self._close_deck()
@@ -410,17 +427,26 @@ class Run:
             self.lose_hp(self.shears_damage)
             self.shears_damage = 0
         self.deck_prompt = None
+        self.enchant_offer = None
+
+    def deck_done(self) -> None:
+        """Close an enchant prompt that allows fewer picks (Gnarled Hammer, Kifuda: 0-3)."""
+        assert self.deck_prompt and self.deck_prompt[0] == "enchant" and self._enchant_picks >= self.enchant_min, self.deck_prompt
+        self._close_deck()
 
     def deck_pick(self, card: str) -> None:
         """Apply one pick of the open prompt (a base id from deck_choices). Closes it after its last pick or when nothing else qualifies."""
         kind, n = self.deck_prompt
         assert card in self.deck_choices(), (card, kind)
-        ids = [j for j, c in enumerate(self.deck) if base_id(c) == card and j not in self._transformed]  # a transform result isn't picked again
-        i = next((j for j in ids if self.deck[j] == card), ids[0])  # a plain copy first
+        ids = [j for j, c in enumerate(self.deck) if base_id(c) == card and self._qualifies(j, c)]  # a transform result isn't picked again
+        i = next((j for j in ids if self.deck[j] == card and not enchantment(self.deck[j])), ids[0])  # a plain copy first
         if kind == "remove":
             del self.deck[i]
+        elif kind == "enchant":
+            self.deck[i] = enchanted(self.deck[i], *self.enchant_offer)
+            self._enchant_picks += 1
         elif kind == "upgrade":
-            self.deck[i] = upgrade(card)
+            self.deck[i] = upgrade(self.deck[i])
         elif kind == "store":
             self.tooth.append(self.deck.pop(i))
         elif kind == "clone":
@@ -474,7 +500,17 @@ class Run:
         if reward and "SILVER_CRUCIBLE" in self.relics and self.relic_state.get("crucible_offers", 0) < 3:
             self.relic_state["crucible_offers"] = self.relic_state.get("crucible_offers", 0) + 1
             cards = [upgrade(c) for c in cards]
-        return [upgrade(c) if self.lava_ok else egg_upgrade(c, self.relics) for c in cards]
+        cards = [upgrade(c) if self.lava_ok else egg_upgrade(c, self.relics) for c in cards]
+        # TryModifyCardRewardOptionsLate. ponytail: relic order assumed Silken Tress, then Wing Charm.
+        if reward and self.relic_state.get("silken_tress"):  # every enchantable offered card, once
+            self.relic_state["silken_tress"] = False
+            cards = [enchanted(c, "GLAM", 1) if can_enchant(c, "GLAM") else c for c in cards]
+        if reward and "WING_CHARM" in self.relics:  # one random enchantable card (Rng.Niche: the run rng here) gets Swift 1
+            ok = [i for i, c in enumerate(cards) if can_enchant(c, "SWIFT")]
+            if ok:
+                i = self.rng.choice(ok)
+                cards[i] = enchanted(cards[i], "SWIFT", 1)
+        return cards
 
     def reroll(self, **kw) -> list[str]:
         """Driftwood: a card reward can be rerolled once, a fresh offer made the same way. The caller counts the once per reward.
@@ -753,14 +789,16 @@ class Run:
 
     def upgrade_card(self, base: str) -> None:
         """CardCmd.Upgrade on one un-upgraded copy of `base` in the deck."""
-        self.deck[self.deck.index(base)] = upgrade(base)
+        i = self.deck.index(base)
+        self.deck[i] = upgrade(self.deck[i])  # the copy itself: an enchantment stays
 
     def rest_options(self) -> list[str]:
         """RestSiteOptions in the game's order: Heal, Smith (enabled iff something is upgradable), Girya's Lift
         (until 3 lifts), Shovel's Dig, Pumpkin Candle's Kindle."""
         return (["HEAL"] + ["SMITH"] * any(c in UPGRADABLE for c in self.deck)
                 + ["LIFT"] * ("GIRYA" in self.relics and self.relic_state.get("girya", 0) < MAX_LIFTS)
-                + ["DIG"] * ("SHOVEL" in self.relics) + ["KINDLE"] * ("PUMPKIN_CANDLE" in self.relics))
+                + ["DIG"] * ("SHOVEL" in self.relics) + ["KINDLE"] * ("PUMPKIN_CANDLE" in self.relics)
+                + ["CLONE"] * ("PAELS_GROWTH" in self.relics))  # PaelsGrowth.TryModifyRestSiteOptions
 
     def rest(self, option: str, card: str | None = None) -> None:
         """Choose a rest site option. card: the base id to Smith."""
@@ -771,6 +809,9 @@ class Run:
                 self.gain_max_hp(5)
         elif option == "KINDLE":
             self.relic_state["kindle"] = self.relic_state.get("kindle", 0) + KINDLE
+        elif option == "CLONE":  # CloneRestSiteOption: a copy (RunState.CloneCard, enchantment included) of every Clone card
+            for c in [c for c in self.deck if (enchantment(c) or ("",))[0] == "CLONE"]:
+                self.add_card(enchanted(c, *enchantment(c)))
         elif option == "SMITH":
             self.upgrade_card(card)
         elif option == "LIFT":
@@ -898,6 +939,14 @@ class Run:
             self.gain_gold(OBTAIN_GOLD[relic])
         if relic in OBTAIN_DECK:
             self.pending.append(("deck", OBTAIN_DECK[relic]))
+        if relic in OBTAIN_ENCHANT:  # ponytail: Royal Stamp's UnstableShuffle of the options only orders the screen; its rng draw is skipped
+            name, amount, picks, least = OBTAIN_ENCHANT[relic]
+            self.pending.append(("deck", ("enchant", picks)))
+            self._enchant_queue.append((name, amount, least))
+        if relic in ("PAELS_CLAW", "NUTRITIOUS_SOUP"):  # every eligible deck card (Nutritious Soup: Basic Strikes)
+            name = "GOOPY" if relic == "PAELS_CLAW" else "TEZCATARAS_EMBER"
+            self.deck = [enchanted(c, name, 1) if can_enchant(c, name) and (relic == "PAELS_CLAW" or (
+                CARDS[c].rarity == "Basic" and CARDS[c].strike)) else c for c in self.deck]
         if relic == "PRECARIOUS_SHEARS":
             self.shears_damage += SHEARS_DAMAGE
         elif relic == "NUTRITIOUS_OYSTER":
@@ -949,8 +998,9 @@ class Run:
                 self.procure(pid, first + k)
         elif relic == "SAND_CASTLE":
             self._random_upgrades(6)
-        elif relic == "SILKEN_TRESS":  # ponytail: its Glam half (enchantments) is left out
+        elif relic == "SILKEN_TRESS":  # AfterObtained: lose all gold; its next card reward is Glam (TryModifyCardRewardOptionsLate)
             self.gold = 0
+            self.relic_state["silken_tress"] = True
         elif relic == "PUMPKIN_CANDLE":
             self.relic_state["kindle"] = self.relic_state.get("kindle", 0) + KINDLE
         elif relic == "ARCHAIC_TOOTH":  # Bash -> Break, keeping the upgrade
