@@ -103,7 +103,7 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     # Ironclad Commons.
     CardDef("ANGER", "Anger", "Attack", 0, "AnyEnemy", rarity="Common", damage=6, copy_to_discard=True),
     CardDef("BLOOD_WALL", "Blood Wall", "Skill", 2, "Self", rarity="Common", hp_loss=2, block=16),
-    CardDef("BLOODLETTING", "Bloodletting", "Skill", 0, "Self", rarity="Common", hp_loss=3, energy=2),
+    CardDef("BLOODLETTING", "Bloodletting", "Skill", 0, "Self", rarity="Uncommon", hp_loss=3, energy=2),
     CardDef("BODY_SLAM", "Body Slam", "Attack", 1, "AnyEnemy", rarity="Common", damage_from_block=True),
     CardDef("BREAKTHROUGH", "Breakthrough", "Attack", 1, "AllEnemies", rarity="Common", hp_loss=1, damage=9),
     CardDef("CINDER", "Cinder", "Attack", 2, "AnyEnemy", rarity="Common", damage=18, exhaust_random=True),
@@ -115,7 +115,7 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("PERFECTED_STRIKE", "Perfected Strike", "Attack", 2, "AnyEnemy", rarity="Common", damage=6, damage_per_strike=2,
             strike=True),
     CardDef("POMMEL_STRIKE", "Pommel Strike", "Attack", 1, "AnyEnemy", rarity="Common", damage=9, draw=1, strike=True),
-    CardDef("SETUP_STRIKE", "Setup Strike", "Attack", 1, "AnyEnemy", rarity="Common", damage=7, temp_strength=2, strike=True),
+    CardDef("SETUP_STRIKE", "Setup Strike", "Attack", 1, "AnyEnemy", rarity="Common", damage=7, temp_strength=3, strike=True),
     CardDef("SHRUG_IT_OFF", "Shrug It Off", "Skill", 1, "Self", rarity="Common", block=8, draw=1),
     CardDef("SWORD_BOOMERANG", "Sword Boomerang", "Attack", 1, "RandomEnemy", rarity="Common", damage=3, hits=3),
     CardDef("THUNDERCLAP", "Thunderclap", "Attack", 1, "AllEnemies", rarity="Common", damage=4, vulnerable=1),
@@ -133,9 +133,9 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("FIGHT_ME", "Fight Me!", "Attack", 2, "AnyEnemy", rarity="Uncommon", damage=5, hits=2, special=True),
     CardDef("HEMOKINESIS", "Hemokinesis", "Attack", 1, "AnyEnemy", rarity="Uncommon", hp_loss=2, damage=15),
     # Also autoplays from the exhaust pile at the end of each of your turns (engine.end_turn).
-    CardDef("HOWL_FROM_BEYOND", "Howl from Beyond", "Attack", 3, "AllEnemies", rarity="Uncommon", damage=16),
+    CardDef("HOWL_FROM_BEYOND", "Howl from Beyond", "Attack", 3, "AllEnemies", rarity="Uncommon", damage=18),
     CardDef("PILLAGE", "Pillage", "Attack", 1, "AnyEnemy", rarity="Uncommon", damage=6, special=True),
-    CardDef("RAMPAGE", "Rampage", "Attack", 1, "AnyEnemy", rarity="Uncommon", damage=9, special=True),
+    CardDef("RAMPAGE", "Rampage", "Attack", 1, "AnyEnemy", rarity="Uncommon", damage=10, special=True),
     CardDef("SPITE", "Spite", "Attack", 0, "AnyEnemy", rarity="Uncommon", damage=5, special=True),
     CardDef("STOMP", "Stomp", "Attack", 3, "AllEnemies", rarity="Uncommon", damage=12),  # -1 cost per Attack this turn
     CardDef("UNRELENTING", "Unrelenting", "Attack", 2, "AnyEnemy", rarity="Uncommon", damage=14,
@@ -145,8 +145,8 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("BATTLE_TRANCE", "Battle Trance", "Skill", 0, "Self", rarity="Uncommon", draw=3,
             powers=(("NoDrawPower", 1),)),
     CardDef("BURNING_PACT", "Burning Pact", "Skill", 1, "Self", rarity="Uncommon", special=True),
-    CardDef("COLOSSUS", "Colossus", "Skill", 1, "Self", rarity="Uncommon", block=5, powers=(("ColossusPower", 1),)),
-    CardDef("DOMINATE", "Dominate", "Skill", 1, "AnyEnemy", rarity="Uncommon", vulnerable=1, exhaust=True, special=True),
+    CardDef("COLOSSUS", "Colossus", "Skill", 1, "Self", rarity="Uncommon", block=4, powers=(("ColossusPower", 1),)),
+    CardDef("DOMINATE", "Dominate", "Skill", 1, "AnyEnemy", rarity="Rare", vulnerable=1, exhaust=True, special=True),
     # Its Exhaust is only a hover tip: when something else exhausts it, gain 2 energy.
     CardDef("DRUM_OF_BATTLE", "Drum of Battle", "Skill", 1, "Self", rarity="Uncommon", draw=2),
     CardDef("EVIL_EYE", "Evil Eye", "Skill", 1, "Self", rarity="Uncommon", block=8, special=True),
@@ -158,7 +158,7 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("INFERNAL_BLADE", "Infernal Blade", "Skill", 1, "Self", rarity="Uncommon", exhaust=True, special=True),
     CardDef("RAGE", "Rage", "Skill", 0, "Self", rarity="Uncommon", powers=(("RagePower", 3),)),
     CardDef("SECOND_WIND", "Second Wind", "Skill", 1, "Self", rarity="Uncommon", special=True),
-    CardDef("TAUNT", "Taunt", "Skill", 1, "AnyEnemy", rarity="Uncommon", block=7, vulnerable=1),
+    CardDef("TAUNT", "Taunt", "Skill", 1, "AnyEnemy", rarity="Common", block=6, vulnerable=1),
     CardDef("FEEL_NO_PAIN", "Feel No Pain", "Power", 1, "Self", rarity="Uncommon", powers=(("FeelNoPainPower", 3),)),
     CardDef("INFERNO", "Inferno", "Power", 1, "Self", rarity="Uncommon", powers=(("InfernoPower", 6),)),
     CardDef("INFLAME", "Inflame", "Power", 1, "Self", rarity="Uncommon", powers=(("StrengthPower", 2),)),
@@ -172,8 +172,8 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("FEED", "Feed", "Attack", 1, "AnyEnemy", rarity="Rare", damage=10, exhaust=True, special=True,
             generated=False),  # +3 max HP on a kill
     CardDef("FIEND_FIRE", "Fiend Fire", "Attack", 2, "AnyEnemy", rarity="Rare", damage=7, exhaust=True, special=True),
-    CardDef("MANGLE", "Mangle", "Attack", 3, "AnyEnemy", rarity="Rare", damage=15, special=True),
-    CardDef("PACTS_END", "Pact's End", "Attack", 0, "AllEnemies", rarity="Rare", damage=17, special=True),
+    CardDef("MANGLE", "Mangle", "Attack", 3, "AnyEnemy", rarity="Rare", damage=20, special=True),
+    CardDef("PACTS_END", "Pact's End", "Attack", 0, "AllEnemies", rarity="Rare", damage=18, special=True),
     CardDef("TEAR_ASUNDER", "Tear Asunder", "Attack", 2, "AnyEnemy", rarity="Rare", damage=5, special=True),
     CardDef("THRASH", "Thrash", "Attack", 1, "AnyEnemy", rarity="Rare", damage=4, hits=2, special=True),
     CardDef("BRAND", "Brand", "Skill", 0, "Self", rarity="Rare", special=True),
@@ -187,16 +187,16 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("AGGRESSION", "Aggression", "Power", 1, "Self", rarity="Rare", powers=(("AggressionPower", 1),)),
     CardDef("BARRICADE", "Barricade", "Power", 3, "Self", rarity="Rare", powers=(("BarricadePower", 1),)),
     CardDef("CRIMSON_MANTLE", "Crimson Mantle", "Power", 1, "Self", rarity="Rare",
-            powers=(("CrimsonMantlePower", 8),)),
-    CardDef("CRUELTY", "Cruelty", "Power", 1, "Self", rarity="Rare", powers=(("CrueltyPower", 25),)),
+            powers=(("CrimsonMantlePower", 7),)),
+    CardDef("CRUELTY", "Cruelty", "Power", 1, "Self", rarity="Uncommon", powers=(("CrueltyPower", 25),)),
     CardDef("DARK_EMBRACE", "Dark Embrace", "Power", 2, "Self", rarity="Rare", powers=(("DarkEmbracePower", 1),)),
-    CardDef("DEMON_FORM", "Demon Form", "Power", 3, "Self", rarity="Rare", powers=(("DemonFormPower", 2),)),
+    CardDef("DEMON_FORM", "Demon Form", "Power", 3, "Self", rarity="Rare", powers=(("DemonFormPower", 3),)),
     CardDef("HELLRAISER", "Hellraiser", "Power", 2, "Self", rarity="Rare", powers=(("HellraiserPower", 1),)),
     CardDef("JUGGERNAUT", "Juggernaut", "Power", 2, "Self", rarity="Rare", powers=(("JuggernautPower", 6),)),
     CardDef("PYRE", "Pyre", "Power", 2, "Self", rarity="Rare", powers=(("PyrePower", 1),)),
     CardDef("UNMOVABLE", "Unmovable", "Power", 2, "Self", rarity="Rare", powers=(("UnmovablePower", 1),)),
     # Primal Force turns Attacks in hand into this.
-    CardDef("GIANT_ROCK", "Giant Rock", "Attack", 1, "AnyEnemy", rarity="Token", damage=16),
+    CardDef("GIANT_ROCK", "Giant Rock", "Attack", 1, "AnyEnemy", rarity="Token", damage=20),
     # The 53 single-player ColorlessCardPool cards, in pool order (multiplayer-only ones left out). special=True ones are
     # data only until Tasks 2-4 of the colorless plan add their logic.
     CardDef("ALCHEMIZE", "Alchemize", "Skill", 1, "Self", rarity="Rare", colorless=True, exhaust=True, generated=False, special=True),
@@ -234,17 +234,17 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     CardDef("PROLONG", "Prolong", "Skill", 0, "Self", rarity="Uncommon", colorless=True, exhaust=True, special=True),
     CardDef("PROWESS", "Prowess", "Power", 1, "Self", rarity="Uncommon", colorless=True, powers=(("StrengthPower", 1), ("DexterityPower", 1))),
     CardDef("PURITY", "Purity", "Skill", 0, "Self", rarity="Uncommon", colorless=True, exhaust=True, retain=True, special=True),
-    CardDef("REND", "Rend", "Attack", 2, "AnyEnemy", rarity="Rare", colorless=True, special=True),
+    CardDef("REND", "Rend", "Attack", 1, "AnyEnemy", rarity="Rare", colorless=True, special=True),
     CardDef("RESTLESSNESS", "Restlessness", "Skill", 0, "Self", rarity="Uncommon", colorless=True, retain=True, special=True),
     CardDef("ROLLING_BOULDER", "Rolling Boulder", "Power", 3, "Self", rarity="Rare", colorless=True, powers=(("RollingBoulderPower", 5),)),
-    CardDef("SALVO", "Salvo", "Attack", 1, "AnyEnemy", rarity="Rare", colorless=True, damage=12, powers=(("RetainHandPower", 1),)),
+    CardDef("SALVO", "Salvo", "Attack", 1, "AnyEnemy", rarity="Uncommon", colorless=True, damage=12, powers=(("RetainHandPower", 1),)),
     CardDef("SCRAWL", "Scrawl", "Skill", 1, "Self", rarity="Rare", colorless=True, exhaust=True, special=True),
     CardDef("SECRET_TECHNIQUE", "Secret Technique", "Skill", 0, "Self", rarity="Rare", colorless=True, exhaust=True, special=True),
     CardDef("SECRET_WEAPON", "Secret Weapon", "Skill", 0, "Self", rarity="Rare", colorless=True, exhaust=True, special=True),
     CardDef("SEEKER_STRIKE", "Seeker Strike", "Attack", 1, "AnyEnemy", rarity="Uncommon", colorless=True, damage=9, strike=True, special=True),
     CardDef("SHOCKWAVE", "Shockwave", "Skill", 2, "AllEnemies", rarity="Uncommon", colorless=True, weak=3, vulnerable=3, exhaust=True),
     # ponytail: Splash offers 3 other-character Attacks; the sim has Ironclad only, so its logic waits for those cards.
-    CardDef("SPLASH", "Splash", "Skill", 1, "Self", rarity="Uncommon", colorless=True, special=True),
+    CardDef("SPLASH", "Splash", "Skill", 1, "Self", rarity="Rare", colorless=True, special=True),
     CardDef("STRATAGEM", "Stratagem", "Power", 1, "Self", rarity="Uncommon", colorless=True, powers=(("StratagemPower", 1),)),
     CardDef("THE_BOMB", "The Bomb", "Skill", 2, "Self", rarity="Uncommon", colorless=True, special=True),
     CardDef("THE_GAMBIT", "The Gambit", "Skill", 0, "Self", rarity="Rare", colorless=True, block=50, powers=(("TheGambitPower", 1),)),
@@ -263,7 +263,7 @@ UPGRADES: dict[str, dict] = {
     "BODY_SLAM": dict(cost=0), "BREAKTHROUGH": dict(damage=13), "CINDER": dict(damage=24), "HAVOC": dict(cost=0),
     "HEADBUTT": dict(damage=12), "IRON_WAVE": dict(block=7, damage=7), "MOLTEN_FIST": dict(damage=14),
     "PERFECTED_STRIKE": dict(damage_per_strike=3), "POMMEL_STRIKE": dict(damage=10, draw=2),
-    "SETUP_STRIKE": dict(damage=9, temp_strength=3), "SHRUG_IT_OFF": dict(block=11),
+    "SETUP_STRIKE": dict(damage=9, temp_strength=4), "SHRUG_IT_OFF": dict(block=11),
     "SWORD_BOOMERANG": dict(hits=4), "THUNDERCLAP": dict(damage=7), "TREMBLE": dict(vulnerable=4),
     "TRUE_GRIT": dict(block=9),  # engine: the player chooses the card to exhaust
     "TWIN_STRIKE": dict(damage=7),
@@ -273,14 +273,14 @@ UPGRADES: dict[str, dict] = {
     "BULLY": {},  # engine: +3 per Vulnerable
     "DISMANTLE": dict(damage=10),
     "FIGHT_ME": dict(damage=6),  # engine: 4 Strength to you, enemy still +1
-    "HEMOKINESIS": dict(damage=20), "HOWL_FROM_BEYOND": dict(damage=21),
+    "HEMOKINESIS": dict(damage=20), "HOWL_FROM_BEYOND": dict(damage=24),
     "PILLAGE": dict(damage=9),
-    "RAMPAGE": {},  # engine: +9 per play
+    "RAMPAGE": {},  # engine: +10 per play
     "SPITE": {},  # engine: 3 hits when HP was lost this turn
     "STOMP": dict(damage=15), "UNRELENTING": dict(damage=20), "UPPERCUT": dict(weak=2, vulnerable=2),
     "WHIRLWIND": dict(damage=8), "BATTLE_TRANCE": dict(draw=4),
     "BURNING_PACT": {},  # engine: draw 3
-    "COLOSSUS": dict(block=8),
+    "COLOSSUS": dict(block=7),
     "DOMINATE": {},  # engine: 2 Vulnerable
     "DRUM_OF_BATTLE": {},  # engine: 3 energy when it is exhausted
     "EVIL_EYE": {},  # engine: block 11
@@ -290,7 +290,7 @@ UPGRADES: dict[str, dict] = {
     "INFERNAL_BLADE": dict(cost=0),
     "RAGE": dict(powers=(("RagePower", 5),)),
     "SECOND_WIND": {},  # engine: 7 block per exhausted card
-    "TAUNT": dict(block=8, vulnerable=2),
+    "TAUNT": dict(block=7, vulnerable=2),
     "FEEL_NO_PAIN": dict(powers=(("FeelNoPainPower", 4),)), "INFERNO": dict(powers=(("InfernoPower", 9),)),
     "INFLAME": dict(powers=(("StrengthPower", 3),)),
     "JUGGLING": dict(innate=True),
@@ -299,8 +299,8 @@ UPGRADES: dict[str, dict] = {
     "CONFLAGRATION": dict(hits=5),
     "FEED": dict(damage=12),  # engine: +4 max HP on a kill
     "FIEND_FIRE": dict(damage=10),
-    "MANGLE": dict(damage=20),  # engine: Strength loss 15
-    "PACTS_END": dict(damage=23),
+    "MANGLE": dict(damage=26),  # engine: Strength loss 15
+    "PACTS_END": dict(damage=24),
     "TEAR_ASUNDER": dict(damage=7),
     "THRASH": dict(damage=6),
     "BRAND": {},  # engine: gain 2 Strength
@@ -312,10 +312,10 @@ UPGRADES: dict[str, dict] = {
     "AGGRESSION": dict(innate=True),
     "BARRICADE": dict(cost=2), "CRIMSON_MANTLE": dict(powers=(("CrimsonMantlePower", 10),)),
     "CRUELTY": dict(powers=(("CrueltyPower", 50),)), "DARK_EMBRACE": dict(cost=1),
-    "DEMON_FORM": dict(powers=(("DemonFormPower", 3),)), "HELLRAISER": dict(cost=1),
+    "DEMON_FORM": dict(powers=(("DemonFormPower", 4),)), "HELLRAISER": dict(cost=1),
     "JUGGERNAUT": dict(powers=(("JuggernautPower", 8),)),
     "PYRE": dict(powers=(("PyrePower", 2),)),  # PyrePower amount is the energy per turn
-    "UNMOVABLE": dict(cost=1), "GIANT_ROCK": dict(damage=20),
+    "UNMOVABLE": dict(cost=1), "GIANT_ROCK": dict(damage=24),
     # Colorless. Field changes from OnUpgrade; "engine:" notes say what a special card's logic reads.
     "ALCHEMIZE": dict(cost=0), "ANOINTED": dict(retain=True), "AUTOMATION": dict(cost=0),
     "BEAT_DOWN": {},  # engine: 4 cards instead of 3
@@ -339,7 +339,7 @@ UPGRADES: dict[str, dict] = {
     "PRODUCTION": dict(energy=3), "PROLONG": dict(exhaust=False),
     "PROWESS": dict(powers=(("StrengthPower", 2), ("DexterityPower", 2))),
     "PURITY": {},  # engine: exhaust up to 5 cards instead of 3
-    "REND": {},  # engine: 18 base, +8 per debuff instead of 15, +5
+    "REND": {},  # engine: 12 base, +8 per debuff instead of 10, +5
     "RESTLESSNESS": {},  # engine: 3 cards and 3 energy instead of 2 and 2
     "ROLLING_BOULDER": dict(powers=(("RollingBoulderPower", 10),)),
     "SALVO": dict(damage=16), "SCRAWL": dict(retain=True), "SECRET_TECHNIQUE": dict(exhaust=False),

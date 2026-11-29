@@ -1498,8 +1498,8 @@ class SimCombat:
                     break
         elif b in ("RAMPAGE", "THRASH"):
             self._hit(card, target, card.damage + self.bonus_damage.get(cid, 0), card.hits)
-            if b == "RAMPAGE":  # Increase 5, +4
-                self.bonus_damage[cid] = self.bonus_damage.get(cid, 0) + 5 + 4 * up
+            if b == "RAMPAGE":  # Increase 5, +5 (Rampage.cs, 2026-11-20)
+                self.bonus_damage[cid] = self.bonus_damage.get(cid, 0) + 5 + 5 * up
             else:  # exhaust a random Attack in hand; gain its damage (Hook.ModifyDamage, no target)
                 attacks = [i for i, c in enumerate(self.hand) if CARDS[c].type == "Attack"]
                 if attacks:
@@ -1653,13 +1653,13 @@ class SimCombat:
             if self.in_combat and target:
                 for e in [e for e in self._hittable() if e is not target]:
                     self._damage_enemy(e, self._dealt)
-        elif b == "REND":  # 15 + 5 per non-temporary debuff on the target; 18 + 8 upgraded
+        elif b == "REND":  # 10 + 5 per non-temporary debuff on the target; 12 + 8 upgraded (Rend.cs, 2026-11-20)
             n = 0
             if target:
                 # Mangle's own power is temporary, but the negative Strength it applies is a debuff of its own.
                 n = sum([target.vulnerable > 0, target.weak > 0, target.strength < 0, target.defn.slow,
                          target.plow > 0, "ImbalancedPower" in target.pw])
-            self._hit(card, target, 15 + 3 * up + (5 + 3 * up) * n)
+            self._hit(card, target, 10 + 2 * up + (5 + 3 * up) * n)
         elif b == "RESTLESSNESS":  # Cards 2, Energy 2; +1 each. Only when nothing else is in hand
             if not self.hand:
                 self._draw(2 + up)

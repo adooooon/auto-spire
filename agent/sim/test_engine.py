@@ -137,9 +137,9 @@ def solo(hand, encounter="MAWLER_NORMAL", seed=10):
 c = solo(["TWIN_STRIKE", "SETUP_STRIKE", "STRIKE_IRONCLAD"])
 hp = c.enemies[0].hp
 c.play_card(0, 1)  # Twin Strike 5x2
-c.play_card(0, 1)  # Setup Strike 7, then +2 Strength this turn
-c.play_card(0, 1)  # Strike 6+2
-assert hp - c.enemies[0].hp == 10 + 7 + 8 and c.strength == 2
+c.play_card(0, 1)  # Setup Strike 7, then +3 Strength this turn (2026-11-20 patch)
+c.play_card(0, 1)  # Strike 6+3
+assert hp - c.enemies[0].hp == 10 + 7 + 9 and c.strength == 3
 c.end_turn()
 assert c.strength == 0 and c.temp_strength == 0
 c = solo(["IRON_WAVE", "BODY_SLAM"])
@@ -262,7 +262,7 @@ c.play_card(0)
 assert c.enemies[0].hp == 72
 c.exhaust_pile = ["WOUND"] * 3
 c.play_card(0)
-assert c.enemies[0].hp == 72 - 17
+assert c.enemies[0].hp == 72 - 18
 c = solo(["DARK_EMBRACE", "TRUE_GRIT", "STRIKE_IRONCLAD"])
 c.play_card(0); c.play_card(0)  # exhausts the Strike, draws a Defend
 assert c.hand == ["DEFEND_IRONCLAD"]
@@ -277,7 +277,7 @@ c.play_card(0, 1)  # used to reshuffle forever; now stops after one pass
 assert c.hand == [] and len(c.draw_pile) + len(c.discard_pile) == 6  # 5 Strikes + Pillage
 c = solo(["RAMPAGE", "RAMPAGE"])
 c.play_card(0, 1); c.play_card(0, 1)
-assert c.enemies[0].hp == 72 - 9 - 14
+assert c.enemies[0].hp == 72 - 10 - 15
 c = solo(["EXPECT_A_FIGHT", "STRIKE_IRONCLAD", "BASH", "BLOODLETTING"])
 c.play_card(0)  # 2 Attacks in hand: +2, then no more energy gain this turn
 c.play_card(c.hand.index("BLOODLETTING"))
@@ -720,7 +720,7 @@ def _no_relic_trace() -> str:
 # History: with engine.upgrade a no-op, the old hash b3732604... still held after Aggression began upgrading its Attack.
 # The hash then changed to this one. Known: Aggression's pick out of its own slot, and _take's `del pile[i]` index pick,
 # can both reorder piles (an index pick leaves a different order than remove-first-equal); which of them moved it is not isolated.
-assert _no_relic_trace() == "5679464b2188aadb9271b46cc22ca43759b52a7b9017b3e86b02a85bae9647bb"
+assert _no_relic_trace() == "1a6de666aef77a1bcc921713b76337dd13a6cd3e9976ef720fd3d13f7fcd3a51"  # re-pinned at the 2026-11-20 card re-sync
 # --- relics (sim/relics.py) ---------------------------------------------------------------------
 from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rarity  # noqa: E402
 from .potions import MAX_POTION_SLOTS  # noqa: E402
@@ -1682,9 +1682,9 @@ client.play(0, 1); assert client.exec("choose_discard WOUND")["ok"] and cc.draw_
 from sim.act import REWARD_POOLS
 from sim.cards import CARDS, CHOICE_CARDS, GENERATED, UPGRADABLE, base_id, is_upgraded, upgrade, card_to_dict
 assert set(CHOICE_CARDS) <= set(GENERATED) and "ARMAMENTS" in GENERATED  # the game includes it (FilterForCombat)
-assert REWARD_POOLS["COMMON"] == ('ANGER', 'BLOODLETTING', 'BLOOD_WALL', 'BODY_SLAM', 'BREAKTHROUGH', 'CINDER', 'HAVOC', 'HEADBUTT',
+assert REWARD_POOLS["COMMON"] == ('ANGER', 'BLOOD_WALL', 'BODY_SLAM', 'BREAKTHROUGH', 'CINDER', 'HAVOC', 'HEADBUTT',
     'IRON_WAVE', 'MOLTEN_FIST', 'PERFECTED_STRIKE', 'POMMEL_STRIKE', 'SETUP_STRIKE', 'SHRUG_IT_OFF', 'SWORD_BOOMERANG',
-    'THUNDERCLAP', 'TREMBLE', 'TRUE_GRIT', 'TWIN_STRIKE', 'ARMAMENTS')  # unchanged by adding Armaments to CARDS
+    'TAUNT', 'THUNDERCLAP', 'TREMBLE', 'TRUE_GRIT', 'TWIN_STRIKE', 'ARMAMENTS')  # 2026-11-20: Bloodletting -> Uncommon, Taunt -> Common
 assert not any(is_upgraded(c) for c in GENERATED + REWARD_POOLS["COMMON"] + REWARD_POOLS["UNCOMMON"] + REWARD_POOLS["RARE"])
 
 # Upgraded cards (OnUpgrade in the decompiled source).
@@ -1822,7 +1822,7 @@ assert c.stolen == ["STRIKE_IRONCLAD"] and c.discard_pile == ["UPPERCUT"], c.sto
 c = solo(["STRIKE_IRONCLAD", "STOMP+"]); c.play_card(0, 1); assert c.cost("STOMP+") == 2
 c = solo(["STRIKE_IRONCLAD+"]); c.relics = {"GHOST_SEED"}; assert c._is_ethereal("STRIKE_IRONCLAD+")
 c = big(solo([])); c.exhaust_pile = ["HOWL_FROM_BEYOND+"]; c._run_enemy_turn = lambda: None; c.end_turn()
-assert c.enemies[0].hp == 500 - 21 and c.discard_pile == ["HOWL_FROM_BEYOND+"]
+assert c.enemies[0].hp == 500 - 24 and c.discard_pile == ["HOWL_FROM_BEYOND+"]
 c = big(solo(["THRASH", "ASHEN_STRIKE+"])); c.exhaust_pile = ["WOUND"] * 2; c.rng = random.Random(0)
 c.play_card(0, 1); assert c.bonus_damage["THRASH"] == 6 + 4 * 2, c.bonus_damage  # read before it joins the exhaust pile
 c = solo(["BURNING_PACT", "DRUM_OF_BATTLE+", "WOUND"]); c.play_card(0); c.choose_card(0)
@@ -1853,13 +1853,13 @@ SPECIAL = {
     "DISMANTLE": ((), None, dmg, 8, 10),
     "FIGHT_ME": ((), None, lambda c: (dmg(c), c.strength, c.enemies[0].strength), (10, 3, 1), (12, 4, 1)),
     "PILLAGE": ((), None, dmg, 6, 9),
-    "RAMPAGE": ((), None, lambda c: (dmg(c), c.bonus_damage), (9, {"RAMPAGE": 5}), (9, {"RAMPAGE+": 9})),
+    "RAMPAGE": ((), None, lambda c: (dmg(c), c.bonus_damage), (10, {"RAMPAGE": 5}), (10, {"RAMPAGE+": 10})),
     "THRASH": ((), None, dmg, 8, 12),
     "SPITE": ((), lambda c: setattr(c, "hp_lost_this_turn", True), dmg, 10, 15),
     "FEED": ((), lambda c: setattr(c.enemies[0], "hp", 10), lambda c: c.player_max_hp - PLAYER_MAX_HP, 3, 4),
     "FIEND_FIRE": (("WOUND", "WOUND"), None, dmg, 14, 20),
-    "MANGLE": ((), None, lambda c: (dmg(c), c.enemies[0].mangle), (15, 10), (20, 15)),
-    "PACTS_END": ((), wounds(3), dmg, 17, 23),
+    "MANGLE": ((), None, lambda c: (dmg(c), c.enemies[0].mangle), (20, 10), (26, 15)),
+    "PACTS_END": ((), wounds(3), dmg, 18, 24),
     "TEAR_ASUNDER": ((), None, dmg, 5, 7),
     "DOMINATE": ((), None, lambda c: (c.enemies[0].vulnerable, c.strength), (1, 1), (2, 2)),
     "EVIL_EYE": ((), None, lambda c: c.player_block, 8, 11),
@@ -1883,6 +1883,20 @@ assert set(SPECIAL) == {c for c in UPGRADABLE if CARDS[c].special and not CARDS[
 for cid, (hand_, setup, measure, want_b, want_u) in SPECIAL.items():
     b, u = upgraded(cid, hand_, setup or (lambda c: None))
     assert (measure(b), measure(u)) == (want_b, want_u), (cid, measure(b), measure(u))
+# 2026-11-20 patch: <Card>.cs CanonicalVars / OnUpgrade. (field, base, upgraded)
+PATCHED = {
+    "COLOSSUS": ("block", 4, 7), "GIANT_ROCK": ("damage", 20, 24), "HOWL_FROM_BEYOND": ("damage", 18, 24),
+    "MANGLE": ("damage", 20, 26), "PACTS_END": ("damage", 18, 24), "RAMPAGE": ("damage", 10, 10),
+    "SETUP_STRIKE": ("damage", 7, 9), "TAUNT": ("block", 6, 7), "REND": ("cost", 1, 1),
+}
+for cid, (field, b_, u_) in PATCHED.items():
+    assert (getattr(CARDS[cid], field), getattr(CARDS[cid + "+"], field)) == (b_, u_), (cid, getattr(CARDS[cid], field), getattr(CARDS[cid + "+"], field))
+assert (CARDS["SETUP_STRIKE"].temp_strength, CARDS["SETUP_STRIKE+"].temp_strength) == (3, 4)
+assert (CARDS["TAUNT"].vulnerable, CARDS["TAUNT+"].vulnerable) == (1, 2)
+assert dict(CARDS["DEMON_FORM"].powers)["DemonFormPower"] == 3 and dict(CARDS["DEMON_FORM+"].powers)["DemonFormPower"] == 4
+assert dict(CARDS["CRIMSON_MANTLE"].powers)["CrimsonMantlePower"] == 7 and dict(CARDS["CRIMSON_MANTLE+"].powers)["CrimsonMantlePower"] == 10
+assert {c: CARDS[c].rarity for c in ("BLOODLETTING", "CRUELTY", "SALVO", "DOMINATE", "SPLASH", "TAUNT")} == {
+    "BLOODLETTING": "Uncommon", "CRUELTY": "Uncommon", "SALVO": "Uncommon", "DOMINATE": "Rare", "SPLASH": "Rare", "TAUNT": "Common"}
 
 
 # Lava Lamp's TookDamageThisCombat: a blockable hit that gets through sets lamp_hit; blocked hits and card self-damage don't.
@@ -1902,7 +1916,7 @@ assert not any(CARDS[c].colorless for c in GENERATED + COMMONS + UNCOMMONS + RAR
 for cid, spec in {"ULTIMATE_STRIKE": (1, "Attack", "Uncommon", "AnyEnemy"), "THE_BOMB": (2, "Skill", "Uncommon", "Self"),
                   "ANOINTED": (1, "Skill", "Rare", "Self"), "VOLLEY": (0, "Attack", "Uncommon", "RandomEnemy"),
                   "ETERNAL_ARMOR": (3, "Power", "Rare", "Self"), "BEAT_DOWN": (3, "Skill", "Rare", "RandomEnemy"),
-                  "SPLASH": (1, "Skill", "Uncommon", "Self"), "JACKPOT": (3, "Attack", "Rare", "AnyEnemy")}.items():
+                  "SPLASH": (1, "Skill", "Rare", "Self"), "JACKPOT": (3, "Attack", "Rare", "AnyEnemy")}.items():
     d = CARDS[cid]
     assert (d.cost, d.type, d.rarity, d.target_type) == spec, cid
 # Innate: the opening hand holds Dramatic Entrance, Mind Blast and Entropy+ out of a 25-card deck.
@@ -1962,7 +1976,7 @@ COLORLESS_SPECIAL = {  # card: (hand, setup, measure, base value, upgraded value
     "JACKPOT": ((), None, lambda c: (dmg(c), len(c.hand)), (25, 3), (30, 3)),
     "MIND_BLAST": ((), None, lambda c: c.energy, 9, 10),
     "OMNISLICE": ((), None, dmg, 8, 11),
-    "REND": ((), None, dmg, 15, 18),
+    "REND": ((), None, dmg, 10, 12),
     "RESTLESSNESS": ((), None, lambda c: (len(c.hand), c.energy), (2, 12), (3, 13)),
     "SCRAWL": ((), lambda c: setattr(c, "draw_pile", [D] * 20), lambda c: CARDS[c.exhaust_pile[0]].retain, False, True),
     "THRUMMING_HATCHET": ((), None, dmg, 11, 14),
@@ -2079,13 +2093,13 @@ assert all(100 - e.hp == 11 for e in c.enemies[1:]) and not c.enemies[0].is_aliv
 c = big(solo(["OMNISLICE"], "SLIMES_WEAK")); c.enemies[0].block = 5; c.play_card(0, 1)
 assert all(500 - e.hp == 8 for e in c.enemies[1:])  # blocked damage counts
 # Rend: 15 + 5 (18 + 8) per non-temporary debuff, then the usual damage modifiers.
-c = big(solo(["REND"])); c.enemies[0].vulnerable, c.enemies[0].weak = 2, 1; c.play_card(0, 1); assert dmg(c) == (15 + 10) * 3 // 2
-c = big(solo(["REND+"])); c.enemies[0].vulnerable, c.enemies[0].weak = 2, 1; c.play_card(0, 1); assert dmg(c) == (18 + 16) * 3 // 2
-c = big(solo(["REND"])); c.play_card(0, 1); assert dmg(c) == 15
+c = big(solo(["REND"])); c.enemies[0].vulnerable, c.enemies[0].weak = 2, 1; c.play_card(0, 1); assert dmg(c) == (10 + 10) * 3 // 2
+c = big(solo(["REND+"])); c.enemies[0].vulnerable, c.enemies[0].weak = 2, 1; c.play_card(0, 1); assert dmg(c) == (12 + 16) * 3 // 2
+c = big(solo(["REND"])); c.play_card(0, 1); assert dmg(c) == 10
 # Mangle's own power is temporary and doesn't count; the negative Strength it applies is a separate debuff that does.
-c = big(solo(["REND"])); c.enemies[0].mangle, c.enemies[0].strength = 5, -5; c.play_card(0, 1); assert dmg(c) == 20
-c = big(solo(["REND"])); c.enemies[0].strength = 5; c.play_card(0, 1); assert dmg(c) == 15  # positive Strength is a buff
-c = big(solo(["REND"])); c.enemies[0].artifact = 1; c.play_card(0, 1); assert dmg(c) == 15
+c = big(solo(["REND"])); c.enemies[0].mangle, c.enemies[0].strength = 5, -5; c.play_card(0, 1); assert dmg(c) == 15
+c = big(solo(["REND"])); c.enemies[0].strength = 5; c.play_card(0, 1); assert dmg(c) == 10  # positive Strength is a buff
+c = big(solo(["REND"])); c.enemies[0].artifact = 1; c.play_card(0, 1); assert dmg(c) == 10
 # Restlessness: only when it is the only card in hand.
 c = solo(["RESTLESSNESS"]); c.play_card(0); assert len(c.hand) == 2 and c.energy == 5
 c = solo(["RESTLESSNESS", D]); c.play_card(0); assert len(c.hand) == 1 and c.energy == 3
@@ -2235,7 +2249,7 @@ c = solo(["DISCOVERY", D]); c.play_card(0); ch = c.pending_choice
 assert ch["kind"] == "generated" and ch["source"] == "DISCOVERY" and len(set(ch["options"])) == 3 and set(ch["options"]) <= set(GENERATED)
 assert c.combat_dict()["choice"] == ch and c.energy == 2 and c.choose_card(0)["error"] == c.choose_generated(3)["error"] == "invalid_choice"
 pick = ch["options"][1]
-assert c.choose_generated(1)["ok"] and c.pending_choice is None and c.hand == [D, pick] and c.cost(pick) == 0
+assert c.choose_generated(1)["ok"] and c.pending_choice is None and c.hand == [D, pick] and c.cost(c.hand[1]) == 0  # the copy in hand is free
 assert c.exhaust_pile == ["DISCOVERY"] and c.choice_log == [("DISCOVERY", pick, tuple(ch["options"]))]
 c = solo(["DISCOVERY+"]); c.play_card(0); assert c.choose_skip()["ok"] and c.pending_choice is None
 assert c.hand == [] and c.discard_pile == ["DISCOVERY+"] and not c.exhaust_pile  # the skip adds nothing
