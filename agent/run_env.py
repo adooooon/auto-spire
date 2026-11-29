@@ -17,7 +17,7 @@ from env import CARD_IDS, NEW_CARDS, OLD_POTION_IDS, OLD_RELIC_IDS, STS2CombatEn
 from grow import insert_map
 from picker import play_fight
 from sim.act import ALL_BOSSES, SHOP_POTIONS, SHOP_RELICS, SHOP_COLORLESS, SHOP_SLOTS, Run
-from sim.cards import CARDS, CHOICE_CARDS, ETERNAL, NOT_BUYABLE, UPGRADABLE, base_id, is_upgraded
+from sim.cards import CARDS, CHOICE_CARDS, ENCHANTMENTS, ETERNAL, NOT_BUYABLE, UPGRADABLE, base_id, enchantment, is_upgraded, keywords
 from sim.engine import SimClient
 from sim.events import EVENT_OPTIONS, MODELED_EVENTS
 from sim.map import BOSS_ROW, COLS, ROOM_TYPES
@@ -56,7 +56,9 @@ PICK_4 = PICK_SACRIFICE + 1  # Lasting Candy's 4th card
 REST_KINDLE = PICK_4 + 1  # Pumpkin Candle
 POTION_TAKE_3 = REST_KINDLE + 1  # [potion: put in slot 5-9]
 DRINK_3 = POTION_TAKE_3 + POTION_CAP - MAX_POTION_SLOTS  # [path: drink an AnyTime potion in slot 5-9]
-N_ACTIONS = DRINK_3 + POTION_CAP - MAX_POTION_SLOTS
+REST_CLONE = DRINK_3 + POTION_CAP - MAX_POTION_SLOTS  # appended (enchantments): Pael's Growth's rest option
+ENCHANT_DONE = REST_CLONE + 1  # [deck: close an enchant prompt that allows fewer picks (Gnarled Hammer, Kifuda)]
+N_ACTIONS = ENCHANT_DONE + 1
 
 
 def potion_take_action(slot: int) -> int:
@@ -110,8 +112,12 @@ ANCIENTS = ("NEOW", "OROBAS", "PAEL", "TEZCATARA", "DARV")
 DECK_KINDS = ("remove", "upgrade", "transform", "clone", "store")
 ANCIENT_OBS = 1 + len(ANCIENTS) + 3 * len(RELIC_IDS) + 1 + len(DECK_KINDS) + 1 + len(CARD_IDS) + 1 + 2 + 1 \
     + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS)
+# Appended last (plan 2026-11-28-enchantments): the deck's copies per enchantment (0.5 each), enchant-prompt flag, its
+# enchantment (one-hot) and amount / 5, Clone rest option offered, each offered reward card's enchantment (one-hot per slot).
+ENCHANT_OBS = len(ENCHANTMENTS) + 1 + len(ENCHANTMENTS) + 1 + 1 + len(SHOP_SLOTS) * len(ENCHANTMENTS)
 OBS_DIM = (len(HEAD_DECISIONS) + 5 + len(CARD_IDS) + len(ALL_BOSSES) + len(SHOP_SLOTS) * SLOT_FEATURES + 2
-           + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + RELIC_OBS + EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS + ANCIENT_OBS)  # + 1: which act
+           + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + RELIC_OBS + EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS + ANCIENT_OBS
+           + ENCHANT_OBS)  # + 1: which act
 FLOOR_REWARD, CLEAR_REWARD = 0.1, 1.0
 MAX_DECISIONS = 500  # a run is ~40 decisions; this only stops a broken env
 
@@ -264,6 +270,9 @@ class RunPolicyEnv(gym.Env):
             self.run.choose_ancient(a - ANCIENT)
             self.back = "path"
             self._advance()
+        elif self.decision == "deck" and a == ENCHANT_DONE:
+            self.run.deck_done()
+            self._advance()
         elif self.decision == "deck":
             self.run.deck_pick(CARD_IDS[a - REMOVE])
             if self.run.hp <= 0:  # Precarious Shears lands when its prompt closes
@@ -289,6 +298,8 @@ class RunPolicyEnv(gym.Env):
         elif self.decision == "rest":
             if a == REST_KINDLE:
                 self.run.rest("KINDLE")
+            elif a == REST_CLONE:
+                self.run.rest("CLONE")
             elif a >= SMITH:
                 self.run.rest("SMITH", CARD_IDS[a - SMITH])
             else:
@@ -366,6 +377,7 @@ class RunPolicyEnv(gym.Env):
         elif self.decision == "deck":  # never empty: a prompt with nothing eligible doesn't open
             for c in run.deck_choices():
                 m[REMOVE + CARD_INDEX[c]] = True
+            m[ENCHANT_DONE] = run.deck_prompt[0] == "enchant" and run._enchant_picks >= run.enchant_min
         elif self.decision == "event":
             m[EVENT:EVENT + EVENT_OPTIONS] = True
         elif self.decision == "rest":
@@ -373,16 +385,31 @@ class RunPolicyEnv(gym.Env):
             for k, o in enumerate(REST_OPTIONS):
                 m[REST + k] = o in options
             m[REST_KINDLE] = "KINDLE" in options
+            m[REST_CLONE] = "CLONE" in options
             if "SMITH" in options:
                 for c in set(run.deck) & UPGRADABLE:  # base ids with an un-upgraded copy
                     m[SMITH + CARD_INDEX[c]] = True
         else:
-            for c in {base_id(c) for c in run.deck} - ETERNAL:  # Eternal curses can't be removed; no cancel: shop -> remove -> cancel would let a deterministic policy loop
+            for c in {base_id(c) for c in run.deck if base_id(c) not in ETERNAL and "Eternal" not in keywords(c)}:  # Eternal can't be removed; no cancel: shop -> remove -> cancel would let a deterministic policy loop
                 m[REMOVE + CARD_INDEX[base_id(c)]] = True
         return m
 
     def _can_reroll(self) -> bool:
         return self.decision == "pick" and self.rerollable and "DRIFTWOOD" in self.run.relics
+
+    def _enchant_obs(self) -> list[float]:
+        run = self.run
+        counts = [0.5 * sum((enchantment(c) or ("",))[0] == name for c in run.deck) for name in ENCHANTMENTS]
+        offer = getattr(run, "enchant_offer", None) if self.decision == "deck" else None  # a pre-enchantment Run has none
+        prompt = [float(offer is not None)] + [float(offer is not None and offer[0] == n) for n in ENCHANTMENTS]
+        prompt.append(offer[1] / 5 if offer else 0.0)
+        clone = [float(self.decision == "rest" and "CLONE" in run.rest_options())]
+        offered = np.zeros((len(SHOP_SLOTS), len(ENCHANTMENTS)))
+        if self.decision == "pick":
+            for i, c in enumerate(self.offered[:len(SHOP_SLOTS)]):
+                if enchantment(c):
+                    offered[i, ENCHANTMENTS.index(enchantment(c)[0])] = 1
+        return [min(x, 10) for x in counts] + prompt + clone + list(offered.ravel())
 
     def _ancient_obs(self) -> list[float]:
         run, ancient, deck = self.run, self.decision == "ancient", self.decision == "deck"
@@ -478,20 +505,18 @@ class RunPolicyEnv(gym.Env):
                 upgraded[CARD_INDEX[base_id(c)]] += 0.5
         return np.concatenate([head, np.minimum(deck, 10), boss, slots.ravel(), removal, grid.ravel(),
                                potion_obs, belt, held, shop_r.ravel(), event_obs, [float(getattr(run, "act", 0))],
-                               rest, np.minimum(upgraded, 10), slot_up, cless.ravel(), self._ancient_obs()]).astype(np.float32)
+                               rest, np.minimum(upgraded, 10), slot_up, cless.ravel(), self._ancient_obs(),
+                               self._enchant_obs()]).astype(np.float32)
 
 
 def run_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a g3 run policy (ppo_sts2_sim_boss_run_g3; 3f3d51b) keeps its inputs and actions.
-    ponytail: only that layout (see env.combat_maps)."""
-    old_ids = [c for c in CARD_IDS if c not in NEW_CARDS]
-    pots = (list(OLD_POTION_IDS), POTION_IDS)
-    # up to the relics held: map, potion flag, own slots, the offered potion, the shop's potions, Potion Belt slots
-    lead = [2 + LOOKAHEAD * COLS * CELL_FEATURES, 1] + [pots] * (POTION_SLOTS + 1) + [pots, 2] * SHOP_POTIONS \
-        + [pots] * (MAX_POTION_SLOTS - POTION_SLOTS)
-    tail = 1 + len(MODELED_EVENTS) + EVENT_OPTIONS * 3  # after the shop's relics
-    obs = [len(HEAD_DECISIONS) + 5, "cards", len(ALL_BOSSES)] + ["cards", 2] * len(SHOP_SLOTS)
-    obs += lead + [(OLD_RELIC_IDS, RELIC_IDS)] + [(OLD_RELIC_IDS, RELIC_IDS), 2] * SHOP_RELICS + [tail, "cards", 1 + 5, "cards", len(SHOP_SLOTS)]  # 1: the act; 5: rest flags
-    obs += ["cards", 3] * len(SHOP_COLORLESS)  # the shop's colorless slots: price, affordable, upgraded
-    act = [REMOVE, "cards", REST - REMOVE - len(CARD_IDS) + len(REST_OPTIONS), "cards", len(SHOP_COLORLESS)]
-    return insert_map(obs, old_ids, CARD_IDS), insert_map(act, old_ids, CARD_IDS)
+    """(obs_map, act_map) for grow.py: where a g4 run policy (ppo_sts2_sim_r2c_run_final; f8832f8) keeps its inputs and actions.
+    The relic one-hots grew by name (held relics, the shop's relics, the three Ancient options); the enchantment block and
+    REST_CLONE / ENCHANT_DONE are appended. ponytail: only that layout (see env.combat_maps)."""
+    rel = (OLD_RELIC_IDS, RELIC_IDS)
+    lead = (len(HEAD_DECISIONS) + 5 + len(CARD_IDS) + len(ALL_BOSSES) + len(SHOP_SLOTS) * SLOT_FEATURES + 2
+            + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS))
+    mid = EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS + 1 + len(ANCIENTS)  # after the shop's relics, up to the Ancient options
+    tail = 1 + len(DECK_KINDS) + 1 + len(CARD_IDS) + 1 + 2 + 1 + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS)
+    obs = insert_map([lead, rel] + [rel, 2] * SHOP_RELICS + [mid] + [rel] * 3 + [tail], [], [])
+    return obs, list(range(REST_CLONE))

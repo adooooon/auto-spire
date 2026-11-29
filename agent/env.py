@@ -32,7 +32,7 @@ from gymnasium import spaces
 
 from client import AutoSpireClient
 from grow import insert_map
-from sim.cards import CARDS, CHOICE_CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, COMMONS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, is_upgraded, starter_deck, upgrade
+from sim.cards import CARDS, CHOICE_CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, COMMONS, ENCHANTMENTS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, is_upgraded, starter_deck, upgrade
 from sim.engine import ENEMY_PW, HIVE_ENCOUNTERS, MONSTERS, SimLoopError
 from sim.potions import MAX_POTION_SLOTS, POTION_CAP, POTION_IDS, POTION_SLOTS, USABLE
 from sim.relics import COMBAT_RELICS, RELIC_IDS, RELIC_POOL
@@ -104,8 +104,11 @@ POTION_PROMPT_FEATURES = len(POTION_PROMPTS) + 1 + len(CARD_IDS)
 # Appended last (plan 2c): the counters of the run-level relics a fight carries (Pumpkin Candle's Kindle), potion slots 5-9.
 NEW_COUNTERS = (("kindle", 5),)
 RELIC_2C_FEATURES = len(NEW_COUNTERS) + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS)
+# Appended last (plan 2026-11-28-enchantments): per hand slot, the card's enchantment (one-hot) and its amount / 5.
+ENCHANT_FEATURES = MAX_HAND * (len(ENCHANTMENTS) + 1)
 OBS_DIM = (MAX_HAND * CARD_FEATURES + PLAYER_FEATURES + PILE_FEATURES + MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES
-           + RELIC_FEATURES + CHOICE_FEATURES + UPGRADE_FEATURES + PROMPT_FEATURES + POTION_PROMPT_FEATURES + RELIC_2C_FEATURES)
+           + RELIC_FEATURES + CHOICE_FEATURES + UPGRADE_FEATURES + PROMPT_FEATURES + POTION_PROMPT_FEATURES + RELIC_2C_FEATURES
+           + ENCHANT_FEATURES)
 POTION_ACTION = END_TURN + 1  # potion actions come after END_TURN, so old action indices are unchanged
 # Card prompts: pick hand slot i, or a discard-pile card by id. Appended after the potion block.
 CHOOSE_HAND = POTION_ACTION + MAX_POTION_SLOTS * MAX_ENEMIES  # slots 3-4 extend the potion block
@@ -151,39 +154,26 @@ def _asks(card: dict) -> bool:
     return b in CHOICE_CARDS + COLORLESS_PROMPT_CARDS or (b == "ARMAMENTS" and not up) or (b == "TRUE_GRIT" and up)
 
 
-# What a g3 model (the grown 2b pair, 3f3d51b) lacks. grow.py's maps place its inputs and actions by name; everything new was appended.
-NEW_CARDS = {"CLUMSY", "DEBT", "DECAY", "DOUBT", "GUILTY", "INJURY", "NORMALITY", "REGRET", "SHAME", "WRITHE", "GREED", "CURSE_OF_THE_BELL",
-             "NEOWS_FURY", "BREAK", "RELAX", "BRIGHTEST_FLAME", "CORRUPTION", "LUMINESCE", "SOOT"}
-NEW_POWERS = {"CorruptionPower"}  # PLAYER_POWERS entries a g3 model lacks
-NEW_RELICS = {
-    "ALCHEMICAL_COFFER", "ARCANE_SCROLL", "ARCHAIC_TOOTH", "ASTROLABE", "BIIIG_HUG", "BLACK_STAR", "BOOMING_CONCH",
-    "CALLING_BELL", "CURSED_PEARL", "DINGY_RUG", "DOLLYS_MIRROR", "DRIFTWOOD", "DUSTY_TOME", "ECTOPLASM", "EMPTY_CAGE",
-    "FISHING_ROD", "GAMBLING_CHIP", "GLASS_EYE", "GOLDEN_PEARL", "HEFTY_TABLET", "LARGE_CAPSULE", "LASTING_CANDY", "LAVA_ROCK",
-    "LEAD_PAPERWEIGHT", "LEAFY_POULTICE", "LOST_COFFER", "NEOWS_BONES", "NEOWS_TALISMAN", "NEOWS_TORMENT", "NEW_LEAF",
-    "NUTRITIOUS_OYSTER", "PAELS_BLOOD", "PAELS_FLESH", "PAELS_HORN", "PAELS_TEARS", "PAELS_TOOTH", "PAELS_WING", "PANDORAS_BOX",
-    "PETRIFIED_TOAD", "PHIAL_HOLSTER", "PHILOSOPHERS_STONE", "POMANDER", "PRECARIOUS_SHEARS", "PRECISE_SCISSORS",
-    "PRISMATIC_GEM", "PUMPKIN_CANDLE", "RADIANT_PEARL", "RAZOR_TOOTH", "RUNIC_PYRAMID", "SAND_CASTLE", "SCROLL_BOXES",
-    "SEAL_OF_GOLD", "SILKEN_TRESS", "SILVER_CRUCIBLE", "SMALL_CAPSULE", "SNECKO_EYE", "SOZU", "STONE_HUMIDIFIER", "STORYBOOK",
-    "TOASTY_MITTENS", "TOOLBOX", "TOUCH_OF_OROBAS", "VELVET_CHOKER", "VERY_HOT_COCOA", "YUMMY_COOKIE"}
-NEW_POTIONS = {"SHAPED_ROCK"}
+# What a g4 model (the r2c pair: ppo_sts2_sim_r2c_b_final / _run_final; rl-agent-sim f8832f8) lacks. grow.py's maps place its
+# inputs and actions by name; the enchantment blocks were appended. (The g3 -> g4 maps are at f8832f8.)
+NEW_CARDS: set[str] = set()
+NEW_POWERS: set[str] = set()
+NEW_RELICS = {"ELECTRIC_SHRYMP", "GNARLED_HAMMER", "KIFUDA", "MYSTIC_LIGHTER", "NUTRITIOUS_SOUP", "PAELS_CLAW", "PAELS_GROWTH",
+              "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM"}
+NEW_POTIONS: set[str] = set()
 OLD_RELIC_IDS = [r for r in RELIC_IDS if r not in NEW_RELICS]
 OLD_POTION_IDS = tuple(p for p in POTION_IDS if p not in NEW_POTIONS)
-OLD_POTION_PROMPTS = POTION_PROMPTS[:-2]  # TOOLBOX and GAMBLING_CHIP were appended in plan 2c
 
 
 def combat_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a g3 model (ppo_sts2_sim_boss_g3; 3f3d51b) keeps its inputs and actions.
+    """(obs_map, act_map) for grow.py: where a g4 model keeps its inputs and actions. Only the held-relic one-hot grew
+    (by name); the enchantment block is appended, and no action was added.
     ponytail: only that layout; an older model first grows into it with grow.py at its own commit."""
-    old_cards = [c for c in CARD_IDS if c not in NEW_CARDS]
-    old_powers = [p for p in PLAYER_POWERS if p not in NEW_POWERS]
-    pots = (list(OLD_POTION_IDS), POTION_IDS)
-    obs = insert_map([6, "cards"] * MAX_HAND + [14, (old_powers, PLAYER_POWERS)] + ["cards"] * 3 + [ENEMY_FEATURES] * MAX_ENEMIES
-                     + [pots] * POTION_SLOTS + [2] + [pots] * (MAX_POTION_SLOTS - POTION_SLOTS)
-                     + [(OLD_RELIC_IDS, RELIC_IDS), len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
-                     + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS), (list(OLD_POTION_PROMPTS), POTION_PROMPTS), 1, "cards"],
-                     old_cards, CARD_IDS)
-    act = insert_map([CHOOSE_DISCARD, "cards", GENERATED_OPTIONS + 1, "cards", 1], old_cards, CARD_IDS)  # discard, generated + skip, draw, done
-    return obs, act
+    relics_at = (MAX_HAND * CARD_FEATURES + PLAYER_FEATURES + PILE_FEATURES + MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES
+                 + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS))  # relic_feats opens with Potion Belt slots 3-4
+    old_dim = OBS_DIM - ENCHANT_FEATURES - len(NEW_RELICS)
+    obs = insert_map([relics_at, (OLD_RELIC_IDS, RELIC_IDS), old_dim - relics_at - len(OLD_RELIC_IDS)], [], [])
+    return obs, list(range(N_ACTIONS))
 
 
 def random_deck(rng: np.random.Generator, prompt_practice: bool = False, extras: bool = True) -> list[str]:
@@ -320,7 +310,11 @@ def _encode(combat: dict) -> np.ndarray:
 
     choice_feats += [ctr.get(k, 0) / n for k, n in NEW_COUNTERS]
     choice_feats += [float(i < len(slots) and slots[i] == pid) for i in range(MAX_POTION_SLOTS, POTION_CAP) for pid in POTION_IDS]
-    return np.array(hand_feats + player_feats + pile_feats + enemy_feats + potion_feats + relic_feats + choice_feats,
+    ench_feats = []
+    for i in range(MAX_HAND):  # a dict without the fields (an older live mod) reads as no enchantment
+        e = hand[i].get("enchantment") if i < len(hand) else None
+        ench_feats += [float(e == name) for name in ENCHANTMENTS] + [(hand[i].get("enchantmentAmount") or 0) / 5.0 if e else 0.0]
+    return np.array(hand_feats + player_feats + pile_feats + enemy_feats + potion_feats + relic_feats + choice_feats + ench_feats,
                     dtype=np.float32)
 
 

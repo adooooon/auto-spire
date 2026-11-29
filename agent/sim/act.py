@@ -822,12 +822,14 @@ class Run:
     def remove(self, card: str) -> None:
         s = self.shop
         price = self.price(s.removal_price)
-        card = card if card in self.deck else card + "+"  # the policy names base ids; an upgraded copy goes if no plain one is left
-        assert base_id(card) not in ETERNAL, card  # Eternal: not removable
-        assert not s.removal_used and self.gold >= price and card in self.deck
+        ok = [i for i, c in enumerate(self.deck) if base_id(c) == base_id(card) and base_id(c) not in ETERNAL
+              and "Eternal" not in keywords(c)]  # Eternal (a curse, Tezcatara's Ember): not removable
+        assert ok, card
+        i = next((i for i in ok if self.deck[i] == card), next((i for i in ok if self.deck[i] == card + "+"), ok[0]))  # plain first
+        assert not s.removal_used and self.gold >= price
         self.gold -= price
         self.spent += price
-        self.deck.remove(card)
+        del self.deck[i]
         self.removals += 1
         s.removal_used = True
 

@@ -42,7 +42,7 @@ with torch.no_grad():
     big.policy.mlp_extractor.policy_net[0].weight[0, 3] += 1.0  # a position that should hold old input 2
 assert not check(small, big, obs_map, act_map)
 
-# The real g3 pair (2b, 3f3d51b), grown into the 2c layout, acts as before on states its own layout recorded
+# The real g4 pair (the r2c retrain, f8832f8), grown into the enchantments layout, acts as before on states its own layout recorded
 # (test_data/record_grow_fixture.py): the run policy on 200 decisions of its play, the combat model on random fights.
 import gzip
 import pickle
@@ -51,7 +51,7 @@ from run_env import N_ACTIONS, RunPolicyEnv, run_maps
 from sim.engine import SimClient
 
 fx = pickle.load(gzip.open("test_data/grow_fixture.pkl.gz"))
-run_old = MaskablePPO.load("models/ppo_sts2_sim_boss_run_g3.zip", device="cpu")
+run_old = MaskablePPO.load("models/ppo_sts2_sim_r2c_run_final.zip", device="cpu")
 obs_map, act_map = run_maps()
 run_new = grow(run_old, RunPolicyEnv(), obs_map, act_map)
 assert check(run_old, run_new, obs_map, act_map)
@@ -63,7 +63,7 @@ before = run_old.predict(fx["run_obs"], action_masks=fx["run_mask"], determinist
 after = run_new.predict(obs, action_masks=mask, deterministic=True)[0]
 assert (np.array(act_map)[before] == after).all() and len(set(before.tolist())) > 5
 
-c_old = MaskablePPO.load("models/ppo_sts2_sim_boss_g3.zip", device="cpu")
+c_old = MaskablePPO.load("models/ppo_sts2_sim_r2c_b_final.zip", device="cpu")
 obs_map, act_map = combat_maps()
 c_new = grow(c_old, STS2CombatEnv(client=SimClient()), obs_map, act_map)
 assert check(c_old, c_new, obs_map, act_map)
