@@ -61,12 +61,12 @@ Values are base / upgraded; "+n" is the upgrade step.
 
 Brightest Flame (2 Max HP) and Relax (16 Block) were already re-synced in plan 2c.
 
-**Monsters**
+**Monsters:** none to port. Two changes looked real and are not:
 
-| Monster | Change |
-|---|---|
-| Tough Egg | hatchling HP is `NextInt(min, max + 1)`: the max is now reachable |
-| Tunneler | each move (Bite, Burrow, Below) sets `IsStunned = false` first |
+| Monster | Change | Why no sim change |
+|---|---|---|
+| Tough Egg | hatchling HP is `NextInt(19, 22 + 1)`: 22 is now reachable | the sim already rolls `randint(19, 22)` inclusive, so it now matches (it was 1 HP generous before); pin it with a test |
+| Tunneler | each move sets `IsStunned = false` first | `IsStunned` is only read by the animator (`Tunneler.cs:171-172`) |
 
 **Powers**
 
