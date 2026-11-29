@@ -69,6 +69,7 @@ CARD_FEATURES = 6 + len(CARD_IDS)  # cost, can_play, is_attack, is_skill, is_pow
 PLAYER_POWERS = sorted(({name for c in CARDS.values() for name, _ in c.powers} - {"StrengthPower", "DexterityPower"})  # Dexterity has its own feature
                        | {"TenderPower", "TaintedPower", "SurroundedPower", "DisintegrationPower"}  # put there by Hive monsters
                        | {"BlockNextTurnPower", "TheBombPower"}  # applied by special cards (Prolong, The Bomb)
+                       | {"NoEnergyGainPower"}  # no card applies it since the 2026-11-20 patch (Expect a Fight); kept so the layout doesn't move
                 | {"ClarityPower", "DuplicationPower", "RadiancePower", "RegenPower", "GigantificationPower", "BufferPower",
                    "RitualPower"})  # applied by potions
 PLAYER_FEATURES = 14 + len(PLAYER_POWERS)

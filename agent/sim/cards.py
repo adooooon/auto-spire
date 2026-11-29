@@ -150,8 +150,7 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     # Its Exhaust is only a hover tip: when something else exhausts it, gain 2 energy.
     CardDef("DRUM_OF_BATTLE", "Drum of Battle", "Skill", 1, "Self", rarity="Uncommon", draw=2),
     CardDef("EVIL_EYE", "Evil Eye", "Skill", 1, "Self", rarity="Uncommon", block=8, special=True),
-    CardDef("EXPECT_A_FIGHT", "Expect a Fight", "Skill", 2, "Self", rarity="Uncommon", special=True,
-            powers=(("NoEnergyGainPower", 1),)),
+    CardDef("EXPECT_A_FIGHT", "Expect a Fight", "Skill", 3, "Self", rarity="Uncommon", special=True),  # Block 15 + 5 x Strength
     CardDef("FLAME_BARRIER", "Flame Barrier", "Skill", 2, "Self", rarity="Uncommon", block=12,
             powers=(("FlameBarrierPower", 4),)),
     CardDef("FORGOTTEN_RITUAL", "Forgotten Ritual", "Skill", 1, "Self", rarity="Uncommon", exhaust=True, special=True),
@@ -284,7 +283,7 @@ UPGRADES: dict[str, dict] = {
     "DOMINATE": {},  # engine: 2 Vulnerable
     "DRUM_OF_BATTLE": {},  # engine: 3 energy when it is exhausted
     "EVIL_EYE": {},  # engine: block 11
-    "EXPECT_A_FIGHT": dict(cost=1),
+    "EXPECT_A_FIGHT": {},  # engine: Block 16 + 8 x Strength
     "FLAME_BARRIER": dict(block=16, powers=(("FlameBarrierPower", 6),)),
     "FORGOTTEN_RITUAL": {},  # engine: 4 energy
     "INFERNAL_BLADE": dict(cost=0),

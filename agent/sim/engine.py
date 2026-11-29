@@ -1544,11 +1544,10 @@ class SimCombat:
         elif b == "EVIL_EYE":  # Block 8, +3
             for _ in range(2 if self.exhausted_this_turn else 1):
                 self._gain_block(8 + 3 * up, card=True)
-        elif b == "EXPECT_A_FIGHT":
-            self._gain_energy(sum(CARDS[c].type == "Attack" for c in self.hand))
-        elif b == "FORGOTTEN_RITUAL":  # Energy 3, +1
-            if self.exhausted_this_turn:
-                self._gain_energy(3 + up)
+        elif b == "EXPECT_A_FIGHT":  # ExpectAFight.cs (2026-11-20): CalculatedBlock 15 (+1) + 5 (+3) x max(0, Strength)
+            self._gain_block(15 + up + (5 + 3 * up) * max(0, self.strength), card=True)
+        elif b == "FORGOTTEN_RITUAL":  # Energy 3, +1; unconditional since the 2026-11-20 patch
+            self._gain_energy(3 + up)
         elif b == "INFERNAL_BLADE":  # a random Ironclad Attack, free this turn
             self._add_to_hand(self._free_this_turn(self.rng.choice([c for c in GENERATED if CARDS[c].type == "Attack"])))
         elif b == "ALCHEMIZE":  # the potion is rolled even if the slots are full (then TryToProcure fails)

@@ -278,10 +278,17 @@ assert c.hand == [] and len(c.draw_pile) + len(c.discard_pile) == 6  # 5 Strikes
 c = solo(["RAMPAGE", "RAMPAGE"])
 c.play_card(0, 1); c.play_card(0, 1)
 assert c.enemies[0].hp == 72 - 10 - 15
-c = solo(["EXPECT_A_FIGHT", "STRIKE_IRONCLAD", "BASH", "BLOODLETTING"])
-c.play_card(0)  # 2 Attacks in hand: +2, then no more energy gain this turn
-c.play_card(c.hand.index("BLOODLETTING"))
-assert c.energy == 3
+# ExpectAFight.cs (2026-11-20): cost 3, Block 15 + 5 x max(0, Strength); upgraded 16 + 8 x. No energy, no NoEnergyGain.
+from .cards import CARDS as _CARDS  # noqa: E402
+assert _CARDS["EXPECT_A_FIGHT"].cost == _CARDS["EXPECT_A_FIGHT+"].cost == 3
+c = solo(["EXPECT_A_FIGHT", "STRIKE_IRONCLAD"]); c.strength = 2; c.play_card(0)
+assert c.player_block == 25 and c.energy == 0 and "NoEnergyGainPower" not in c.pw
+c = solo(["EXPECT_A_FIGHT"]); c.strength = -3; c.play_card(0); assert c.player_block == 15  # negative Strength counts as 0
+c = solo(["SETUP_STRIKE", "EXPECT_A_FIGHT"]); c.energy = 4; c.play_card(0, 1); c.play_card(0)
+assert c.player_block == 15 + 5 * 3  # temporary Strength counts
+c = solo(["EXPECT_A_FIGHT"]); c.dexterity, c.frail = 2, 1; c.play_card(0); assert c.player_block == (15 + 2) * 3 // 4
+# ForgottenRitual.cs (2026-11-20): the energy no longer needs an exhausted card this turn.
+c = solo(["FORGOTTEN_RITUAL"]); c.play_card(0); assert c.energy == 3 - 1 + 3
 c = solo(["STONE_ARMOR"])
 c.play_card(0); c.end_turn()  # 4 block at end of turn soaks the Claw's 8 down to 4
 assert c.player_hp == PLAYER_MAX_HP - 4 and c.pw["PlatingPower"] == 3
@@ -720,7 +727,7 @@ def _no_relic_trace() -> str:
 # History: with engine.upgrade a no-op, the old hash b3732604... still held after Aggression began upgrading its Attack.
 # The hash then changed to this one. Known: Aggression's pick out of its own slot, and _take's `del pile[i]` index pick,
 # can both reorder piles (an index pick leaves a different order than remove-first-equal); which of them moved it is not isolated.
-assert _no_relic_trace() == "1a6de666aef77a1bcc921713b76337dd13a6cd3e9976ef720fd3d13f7fcd3a51"  # re-pinned at the 2026-11-20 card re-sync
+assert _no_relic_trace() == "524e2dc717ea07b5907f37cb745af514eed62b0a9e12506bd1ff4031979d19ee"  # re-pinned at the 2026-11-20 card re-sync
 # --- relics (sim/relics.py) ---------------------------------------------------------------------
 from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rarity  # noqa: E402
 from .potions import MAX_POTION_SLOTS  # noqa: E402
@@ -1863,8 +1870,8 @@ SPECIAL = {
     "TEAR_ASUNDER": ((), None, dmg, 5, 7),
     "DOMINATE": ((), None, lambda c: (c.enemies[0].vulnerable, c.strength), (1, 1), (2, 2)),
     "EVIL_EYE": ((), None, lambda c: c.player_block, 8, 11),
-    "EXPECT_A_FIGHT": (("STRIKE_IRONCLAD",) * 2, None, lambda c: c.energy, 10, 11),
-    "FORGOTTEN_RITUAL": ((), lambda c: setattr(c, "exhausted_this_turn", True), lambda c: c.energy, 12, 13),
+    "EXPECT_A_FIGHT": ((), lambda c: setattr(c, "strength", 2), lambda c: c.player_block, 25, 32),
+    "FORGOTTEN_RITUAL": ((), None, lambda c: c.energy, 12, 13),
     "INFERNAL_BLADE": ((), None, lambda c: (c.energy, any(x.endswith("+") for x in c.hand)), (9, False), (10, False)),
     "SECOND_WIND": (("WOUND", "DEFEND_IRONCLAD"), None, lambda c: c.player_block, 10, 14),
     "CASCADE": ((), lambda c: setattr(c, "energy", 2), lambda c: c.player_block, 10, 15),
