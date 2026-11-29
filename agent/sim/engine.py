@@ -31,7 +31,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from .cards import CARDS, COLORLESS_GENERATED, GENERATED, UPGRADABLE, DeckCard, base_id, carry_enchantment, card_to_dict, is_upgraded, starter_deck, upgrade
+from .cards import CARDS, COLORLESS_GENERATED, GENERATED, UPGRADABLE, DeckCard, base_id, carry_enchantment, enchantment, keywords, card_to_dict, is_upgraded, starter_deck, upgrade
 from .potions import POTION_SLOTS, USABLE, random_potion
 
 PLAYER_MAX_HP = 80
@@ -40,6 +40,21 @@ HAND_DRAW_COUNT = 5
 MAX_HAND_SIZE = 10  # CardPile.MaxCardsInHand: draws stop, generated cards go to the discard pile
 ENERGY_RELICS = frozenset({"ECTOPLASM", "SOZU", "PRISMATIC_GEM", "PHILOSOPHERS_STONE", "VELVET_CHOKER"})  # +1 max energy each
 MAX_SHUFFLES = 1000  # per fight; real fights reshuffle a handful of times
+
+
+def _base_cost(card_id: str) -> int:
+    """The card's own cost; Tezcatara's Ember sets it to 0 (TezcatarasEmber.OnEnchant: EnergyCost.UpgradeBy(-cost))."""
+    e = enchantment(card_id)
+    return 0 if e and e[0] == "TEZCATARAS_EMBER" else CARDS[card_id].cost
+
+
+def _ench_state(card_id: str) -> dict:
+    """Per-combat enchantment state on the copy (Status Disabled, Momentum's ExtraDamage, Glam's use); combat copies are
+    made fresh each fight, so it starts empty."""
+    st = getattr(card_id, "ench_state", None)
+    if st is None:
+        st = card_id.ench_state = {}
+    return st
 
 
 class CardCopy(str):
@@ -749,18 +764,29 @@ class SimCombat:
     def _is_ethereal(self, card_id: str) -> bool:
         return CARDS[card_id].ethereal or ("GHOST_SEED" in self.relics and base_id(card_id) in ("STRIKE_IRONCLAD", "DEFEND_IRONCLAD"))
 
+    @staticmethod
+    def _combat_copy(c: str) -> "DeckCard":
+        """The combat copy of a run-deck card. An enchanted one keeps a reference to the deck card (src): Goopy's growth
+        reaches it (Goopy.AfterCardPlayed: DeckVersion.Enchantment.Amount++)."""
+        copy = DeckCard(c)
+        if enchantment(c):
+            copy.src = getattr(c, "src", None) or c
+            copy.ench_state = {}
+        return copy
+
     def fight(self, encounter: str, deck: list[str] | None = None) -> None:
         # A play abandoned at a prompt never finishes, so its depth and Rupture count go too.
         self.tender_plays, self.facing, self.stolen = 0, "Right", []
         self.gold_gained, self.combat_plays, self._dealt = 0, 0, 0
         self.replays, self._pinned, self.played_now, self.played_last = {}, [], [], []
+        self._playing, self._copies = [], {}  # the copies being played (innermost last); play id -> copy
         self.pending_choice, self.choice_log, self._paused, self._effect_depth, self._rupture = None, [], None, 0, None
         self._turn_stage = None
         self.enemies = []
         for entry in encounter_roster(encounter, self.rng):
             model_id, _, first = entry.partition(":")
             self.enemies.append(_Enemy.spawn(MONSTERS[model_id], self.rng, first))
-        self.draw_pile = [DeckCard(c) for c in deck or starter_deck()]  # draw_pile[-1] is the top card
+        self.draw_pile = [self._combat_copy(c) for c in deck or starter_deck()]  # draw_pile[-1] is the top card
         self.rng.shuffle(self.draw_pile)
         self.hand, self.discard_pile, self.exhaust_pile = [], [], []
         self.player_block = 0
@@ -817,18 +843,19 @@ class SimCombat:
         c = CARDS[card_id]
         if c.x_cost:
             return 0
+        own_cost = _base_cost(card_id)
         ov = self._local_cost(card_id)  # a local modifier: before the global ones below
         if c.type == "Skill" and self.pw.get("CorruptionPower"):  # TryModifyEnergyCostInCombatLate
             return 0
         if card_id == "FRANTIC_ESCAPE":
             return c.cost + getattr(card_id, "extra", 0) if ov is None else ov
         if c.type != "Attack":
-            return c.cost if ov is None else ov
+            return own_cost if ov is None else ov
         if self.pw.get("FreeAttackPower"):  # TryModifyEnergyCostInCombatLate: after Tangled
             return 0
         # EnergyCost.AddThisTurn. ponytail: one count for every Stomp copy (Stomp.BeforeCardPlayed + AfterCardEnteredCombat);
         # a copy entering combat while an Attack is still resolving would miss it, and no modeled card makes one.
-        base = ov if ov is not None else max(0, c.cost - self.attack_plays) if base_id(card_id) == "STOMP" else c.cost
+        base = ov if ov is not None else max(0, own_cost - self.attack_plays) if base_id(card_id) == "STOMP" else own_cost
         return base + self.tangled  # TangledPower
 
     def _costs_energy(self, card_id: str) -> bool:
@@ -839,7 +866,7 @@ class SimCombat:
         if c.type == "Skill" and self.pw.get("CorruptionPower"):
             return False
         ov = self._local_cost(card_id)
-        own = c.cost if ov is None else ov
+        own = _base_cost(card_id) if ov is None else ov
         return own > 0 or self.cost(card_id) > 0
 
     @staticmethod
@@ -999,7 +1026,11 @@ class SimCombat:
             self._after_potion_used()
             return {"ok": True, "choice": self.pending_choice}
         card_id, target, x, force_exhaust, energy_value, plays_left, mine, outer, to_top = self._paused
-        self._finish_choice(card_id, picked)  # only the card being played pauses, so it's the prompt's source
+        self._playing.append(card_id)
+        try:
+            self._finish_choice(card_id, picked)  # only the card being played pauses, so it's the prompt's source
+        finally:
+            self._playing.pop()
         self._effect_depth -= 1
         self._paused = None
         self._pausable = True  # One-Two Punch's second play asks again
@@ -1208,6 +1239,9 @@ class SimCombat:
         card = CARDS[card_id]
         attack = card.type == "Attack"
         plays = 1 + self.replays.get(id(card_id), 0)  # GetEnchantedReplayCount() + 1
+        if (enchantment(card_id) or ("",))[0] == "GLAM" and not _ench_state(card_id).get("glam"):
+            plays += 1  # Glam.EnchantPlayCount: Times 1, until its first play this combat finishes
+            _ench_state(card_id)["glam"] = True
         # NostalgiaPower.ModifyCardPlayResultPileTypeAndPosition, before this play starts: while fewer Attack / Skill plays
         # than its Amount have started this turn, a card bound for the discard pile goes on top of the draw pile.
         to_top = card.type in ("Attack", "Skill") and self.attack_plays + self.skill_plays < self.pw.get("NostalgiaPower", 0)
@@ -1250,9 +1284,12 @@ class SimCombat:
                         self._add_to_hand(card.id)  # CreateClone
             outer, self._rupture = self._rupture, 0
             self._effect_depth += 1
+            self._copies[mine] = card_id
+            self._playing.append(card_id)
             try:
                 self._resolve(card_id, target, x)
             finally:
+                self._playing.pop()
                 if not self.pending_choice:  # a paused play is still resolving: _resume_play lowers it
                     self._effect_depth -= 1
             if self.pending_choice:
@@ -1270,7 +1307,7 @@ class SimCombat:
             card_id = up
         if card.type != "Power":  # Powers: PileType.None, removed from combat
             # CorruptionPower.ModifyCardPlayResultPileTypeAndPosition: Skills go to the exhaust pile
-            if card.exhaust or force_exhaust or (card.type == "Skill" and self.pw.get("CorruptionPower")):
+            if "Exhaust" in keywords(card_id) or force_exhaust or (card.type == "Skill" and self.pw.get("CorruptionPower")):
                 self._exhaust(card_id)
             elif to_top:
                 self.draw_pile.append(card_id)
@@ -1278,12 +1315,37 @@ class SimCombat:
                 self.discard_pile.append(frantic_escape(getattr(card_id, "extra", 0) + 1) if card_id == "FRANTIC_ESCAPE" else card_id)
         self._check_empty_hand()
 
+    def _ench_on_play(self, copy: str) -> bool:
+        """Enchantment.OnPlay, right after the card's own OnPlay (CardModel.OnPlayWrapper), then Goopy's AfterCardPlayed.
+        False if the fight is over."""
+        name, n = enchantment(copy)
+        st = _ench_state(copy)
+        self._playing.append(copy)
+        try:
+            if name == "ADROIT":  # GainBlock(BlockVar(Amount), Move)
+                self._gain_block(n, card=True)
+            elif name in ("SWIFT", "SOWN") and not st.get("disabled"):  # Status Normal -> Disabled: once per combat
+                st["disabled"] = True
+                self._draw(n) if name == "SWIFT" else self._gain_energy(n)
+            elif name == "MOMENTUM":  # ExtraDamage += Amount, for the next plays this combat
+                st["momentum"] = st.get("momentum", 0) + n
+            elif name == "GOOPY":  # AfterCardPlayed: Amount++ here and on the deck card
+                copy.ench_amount += 1
+                if getattr(copy, "src", None) is not None:
+                    copy.src.ench_amount += 1
+        finally:
+            self._playing.pop()
+        return self.in_combat
+
     def _after_resolve(self, card, mine: int, outer: int | None) -> bool:
         """AfterCardPlayed for one play. False if the fight is over."""
         attack = card.type == "Attack"
         self._play_id = mine
         owed, self._rupture = self._rupture, outer
         if not self.in_combat:
+            return False
+        copy = self._copies.pop(mine, None)
+        if copy is not None and enchantment(copy) and not self._ench_on_play(copy):
             return False
         self.cards_played += 1
         self.cards_done += 1
@@ -1393,7 +1455,7 @@ class SimCombat:
                 self._play_blocked() or (c.target_type == "AnyEnemy" and not hittable):
             # MoveToResultPileWithoutPlaying. ponytail: an Unplayable card a forced exhaust (Havoc)
             # autoplays is assumed to land in the exhaust pile like the forced-exhaust play would.
-            if c.exhaust or force_exhaust:
+            if "Exhaust" in keywords(card_id) or force_exhaust:
                 self._exhaust(card_id)
             elif c.type != "Power":
                 self.discard_pile.append(card_id)
@@ -1807,10 +1869,23 @@ class SimCombat:
         else:  # Brand: Strength 1, +1
             self._gain_strength(1 + is_upgraded(source))
 
+    def _ench_damage(self) -> int:
+        """EnchantDamageAdditive of the copy being played (Sharp n, Momentum's ExtraDamage, Tezcatara's Ember 3) and
+        Mystic Lighter's ModifyDamageAdditive (9 for an enchanted card). Only _hit's powered attack damage reads it."""
+        copy = self._playing[-1] if self._playing else None
+        e = enchantment(copy) if copy is not None else None
+        if not e:
+            return 0
+        bonus = {"SHARP": e[1], "TEZCATARAS_EMBER": 3}.get(e[0], 0)
+        if e[0] == "MOMENTUM":
+            bonus = _ench_state(copy).get("momentum", 0)
+        return bonus + (9 if "MYSTIC_LIGHTER" in self.relics else 0)
+
     def _hit(self, card, target: _Enemy | None, base: int, hits: int = 1) -> None:
         # Vigor and Strike Dummy add to the base like Strength; Pen Nib doubles the attack it fires on.
         base += self.pw.get("VigorPower", 0) + (3 if "STRIKE_DUMMY" in self.relics and card.strike else 0)
         base += 3 if "MINIATURE_CANNON" in self.relics and is_upgraded(card.id) else 0  # ModifyDamageAdditive
+        base += self._ench_damage()
         mult = 2 if self.rt.get("pen_play") == self._play_id else 1
         giga = card.type == "Attack" and self.pw.get("GigantificationPower")  # x3 on every hit of this attack's command
         mult *= 3 if giga else 1
@@ -1911,6 +1986,9 @@ class SimCombat:
         defend: the card is Defend-tagged (FastenPower)."""
         if card:
             # DexterityPower / FastenPower.ModifyBlockAdditive, before Frail
+            copy = self._playing[-1] if self._playing else None
+            e = enchantment(copy) if copy is not None else None
+            amount += (e[1] if e[0] == "NIMBLE" else e[1] - 1 if e[0] == "GOOPY" else 0) if e else 0  # EnchantBlockAdditive
             num, den = amount + self.dexterity + (self.pw.get("FastenPower", 0) if defend else 0), 1
             if self.pw.get("NoBlockPower"):  # ModifyBlockMultiplicative x0 for card block
                 num = 0
@@ -1959,6 +2037,8 @@ class SimCombat:
         if not self.draw_pile or len(self.hand) >= MAX_HAND_SIZE:  # Stratagem can fill the hand during the shuffle
             return None
         card = self.draw_pile.pop()
+        if (enchantment(card) or ("",))[0] == "SLITHER":  # Slither.AfterCardDrawn: SetThisCombat(CombatEnergyCosts.NextInt(4))
+            card.combat_cost = self.rng.randrange(4)
         if "SNECKO_EYE" in self.relics and not CARDS[card].x_cost and CARDS[card].cost >= 0:  # ConfusedPower.AfterCardDrawn
             if type(card) is str:  # its own object, so an equal id elsewhere isn't confused too
                 card = CardCopy(card)
@@ -2427,9 +2507,11 @@ class SimCombat:
     def _turn_draw(self) -> None:
         """The hand draw and what follows it up to the turn-start prompts (Entropy, Gambling Chip)."""
         R = self.relics
-        if self.round == 1:  # Innate cards go on top of the draw pile, and the hand draw is at least that many
-            innate = [c for c in self.draw_pile if CARDS[c].innate]
-            self.draw_pile = [c for c in self.draw_pile if not CARDS[c].innate] + innate
+        if self.round == 1:  # Imbued cards go to the bottom, then Innate ones on top; the hand draw is at least the Innate count
+            imbued = [c for c in self.draw_pile if (enchantment(c) or ("",))[0] == "IMBUED"]  # ShouldStartAtBottomOfDrawPile
+            self.draw_pile = imbued + [c for c in self.draw_pile if not any(c is i for i in imbued)]
+            innate = [c for c in self.draw_pile if "Innate" in keywords(c)]
+            self.draw_pile = [c for c in self.draw_pile if "Innate" not in keywords(c)] + innate
         draw = HAND_DRAW_COUNT + (2 if "BAG_OF_PREPARATION" in R and self.round == 1 else 0) + \
             (3 if "POCKETWATCH" in R and self.round > 1 and self.cards_last <= 3 else 0)
         if "PENDULUM" in R and self.in_combat:  # BeforeHandDraw counts the turn, ModifyHandDraw adds the card (2026-11-20 patch: not a later draw)
@@ -2440,7 +2522,7 @@ class SimCombat:
         draw += (2 if "SNECKO_EYE" in R else 0) + (1 if "PAELS_BLOOD" in R else 0) + \
             (2 if "BOOMING_CONCH" in R and self.round == 1 and self.rt.get("elite") else 0)
         if self.round == 1:
-            draw = min(max(draw, len([c for c in self.draw_pile if CARDS[c].innate])), MAX_HAND_SIZE)
+            draw = min(max(draw, len([c for c in self.draw_pile if "Innate" in keywords(c)])), MAX_HAND_SIZE)
         self._draw(draw, hand_draw=True)
         # AfterPlayerTurnStart (the 2026-11-20 patch moved Toasty Mittens here: exhaust a hand card of your choice, then +1 Strength).
         # ponytail: relic hook order assumed before the powers'; the prompt is skipped (all exhausted) with at most 1 card in hand.
@@ -2566,7 +2648,17 @@ class SimCombat:
             self._apply_power("VigorPower", self.pw["PrepTimePower"])
         if self.round > 1:
             self._decrement("PlatingPower")
-        # AutoPrePlay phase: Mayhem takes Amount cards off the top (AutoPlayFromDrawPile), then plays them.
+        # AutoPrePlay phase. Imbued.AfterAutoPrePlayPhaseEntered (TurnNumber <= 1) autoplays its card from wherever it is.
+        # ponytail: assumed before Mayhem (both AfterAutoPrePlayPhaseEntered listeners).
+        if self.round == 1:
+            imbued = [(pile, c) for pile in (self.draw_pile, self.hand, self.discard_pile)
+                      for c in pile if (enchantment(c) or ("",))[0] == "IMBUED"]  # fixed first: a played one lands in discard
+            for pile, c in imbued:
+                if not self.in_combat:
+                    break
+                pile[:] = [x for x in pile if x is not c]
+                self._autoplay(c)
+        # Mayhem takes Amount cards off the top (AutoPlayFromDrawPile), then plays them.
         tops = [self._take_top() for _ in range(self.pw.get("MayhemPower", 0) if not self._ending() else 0)]
         for top in [c for c in tops if c]:
             self._autoplay(top)
@@ -2659,8 +2751,8 @@ class SimCombat:
                     return {"ok": True}
         if not ("RINGING_TRIANGLE" in R and self.round == 1) and not self.pw.get("RetainHandPower") and \
                 "RUNIC_PYRAMID" not in R:  # ShouldFlush
-            keep = [c for c in self.hand if CARDS[c].retain]  # ShouldRetainThisTurn; otherwise the whole hand is kept
-            self.discard_pile += [c for c in self.hand if not CARDS[c].retain]  # hand flush
+            keep = [c for c in self.hand if "Retain" in keywords(c)]  # ShouldRetainThisTurn; otherwise the whole hand is kept
+            self.discard_pile += [c for c in self.hand if "Retain" not in keywords(c)]  # hand flush
             self.hand = keep
         if self.rt.pop("snecko", None):  # CardEnergyCost.EndOfTurnCleanup, for every card in combat
             for pile in (self.hand, self.draw_pile, self.discard_pile, self.exhaust_pile):

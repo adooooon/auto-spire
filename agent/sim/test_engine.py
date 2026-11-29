@@ -3204,4 +3204,41 @@ assert [enchantment(x) for x in c.hand + c.draw_pile if x == "STRIKE_IRONCLAD"] 
 c = solo([enchanted("STRIKE_IRONCLAD", "SHARP", 3)]); c.hand[0] = c._free_this_turn(c.hand[0])
 assert enchantment(c.hand[0]) == ("SHARP", 3) and c.cost(c.hand[0]) == 0  # a free-this-turn copy keeps it
 print("enchantment data checks ok")
+# --- Enchantments, Task 2: in combat (Models.Enchantments/<Name>.cs) ---
+E = enchanted
+dmg_ = lambda c: 500 - c.enemies[0].hp  # noqa: E731
+c = big(solo([E("STRIKE_IRONCLAD", "SHARP", 3)])); c.play_card(0, 1); assert dmg_(c) == 6 + 3
+c = big(solo([E("STRIKE_IRONCLAD", "SHARP", 3)])); c.enemies[0].vulnerable = 1; c.play_card(0, 1); assert dmg_(c) == (6 + 3) * 3 // 2
+c = solo([E("STRIKE_IRONCLAD", "ADROIT", 3)]); c.play_card(0, 1); assert c.player_block == 3
+c = big(solo([E("STRIKE_IRONCLAD", "MOMENTUM", 5), "DEFEND_IRONCLAD"])); c.energy = 9
+c.play_card(0, 1); first = dmg_(c); c.hand.append(c.discard_pile.pop()); c.play_card(c.hand.index("STRIKE_IRONCLAD"), 1)
+assert (first, dmg_(c) - first) == (6, 6 + 5), (first, dmg_(c))  # grows after each play
+c = solo([E("DEFEND_IRONCLAD", "SWIFT", 1)]); c.draw_pile = ["STRIKE_IRONCLAD"] * 3; c.play_card(0)
+assert len(c.hand) == 1; c.hand.append(c.discard_pile.pop()); c.play_card(c.hand.index("DEFEND_IRONCLAD")); assert len(c.hand) == 1  # once per combat
+c = solo([E("DEFEND_IRONCLAD", "GOOPY", 1)]); c.play_card(0); assert c.player_block == 5 and "DEFEND_IRONCLAD" in c.exhaust_pile
+c = solo([E("DEFEND_IRONCLAD", "GOOPY", 3)]); c.play_card(0); assert c.player_block == 5 + 2
+c = solo([E("STRIKE_IRONCLAD", "TEZCATARAS_EMBER", 1)]); assert c.cost(c.hand[0]) == 0
+c = big(c); c.play_card(0, 1); assert dmg_(c) == 6 + 3
+c = solo([E("DEFEND_IRONCLAD", "SOWN", 2)]); c.play_card(0); assert c.energy == 3 - 1 + 2
+c = solo([E("SHRUG_IT_OFF", "NIMBLE", 2)]); c.play_card(0); assert c.player_block == 8 + 2
+c = big(solo([E("STRIKE_IRONCLAD", "GLAM", 1)])); c.play_card(0, 1); assert dmg_(c) == 6 * 2  # one extra play, first play only
+c = big(solo([E("STRIKE_IRONCLAD", "SHARP", 1)])); c.relics = {"MYSTIC_LIGHTER"}; c.play_card(0, 1); assert dmg_(c) == 6 + 1 + 9
+c = big(solo(["STRIKE_IRONCLAD"])); c.relics = {"MYSTIC_LIGHTER"}; c.play_card(0, 1); assert dmg_(c) == 6  # not enchanted
+# Unpowered: Omnislice's spread is what the target took, Unpowered, so no second Sharp / Mystic Lighter bonus on it.
+c = big(solo([E("OMNISLICE", "SHARP", 3)], encounter="NIBBITS_NORMAL")); c.relics = {"MYSTIC_LIGHTER"}; c.play_card(0, 1)
+lost = [500 - e.hp for e in c.enemies]; assert lost[0] == lost[1] == CARDS["OMNISLICE"].damage + 3 + 9, lost
+# Imbued: bottom of the draw pile on turn 1, autoplayed when the turn-1 AutoPrePlay phase starts.
+c = SimCombat(rng=random.Random(3)); c.fight("MAWLER_NORMAL", [E("SHRUG_IT_OFF", "IMBUED", 1)] + ["STRIKE_IRONCLAD"] * 9)
+assert c.player_block == 8 and "SHRUG_IT_OFF" in c.discard_pile, (c.player_block, c.discard_pile)
+# Slither: a cost 0-3 from the combat RNG each time it's drawn into hand.
+costs = set()
+for s_ in range(40):
+    c = SimCombat(rng=random.Random(s_)); c.fight("MAWLER_NORMAL", [E("BASH", "SLITHER", 1)] + ["STRIKE_IRONCLAD"] * 4)
+    costs |= {c.cost(x) for x in c.hand if x == "BASH"}
+assert costs == {0, 1, 2, 3}, costs
+# Royally Approved: Innate (opening hand) and Retain.
+c = SimCombat(rng=random.Random(1)); c.fight("MAWLER_NORMAL", ["STRIKE_IRONCLAD"] * 20 + [E("SHRUG_IT_OFF", "ROYALLY_APPROVED", 1)])
+assert "SHRUG_IT_OFF" in c.hand
+c._run_enemy_turn = lambda: None; c.player_block = 99; c.end_turn(); assert "SHRUG_IT_OFF" in c.hand  # retained
+print("enchantment combat checks ok")
 print("sim self-check ok")
