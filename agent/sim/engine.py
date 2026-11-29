@@ -31,7 +31,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from .cards import CARDS, COLORLESS_GENERATED, GENERATED, UPGRADABLE, DeckCard, base_id, card_to_dict, is_upgraded, starter_deck, upgrade
+from .cards import CARDS, COLORLESS_GENERATED, GENERATED, UPGRADABLE, DeckCard, base_id, carry_enchantment, card_to_dict, is_upgraded, starter_deck, upgrade
 from .potions import POTION_SLOTS, USABLE, random_potion
 
 PLAYER_MAX_HP = 80
@@ -51,6 +51,9 @@ class CardCopy(str):
     cost_override = None
     free_combat = False
     combat_cost = None  # SetThisCombat: Snecko Eye's Confused cost, kept for the rest of the fight
+
+    def __new__(cls, cid: str):
+        return carry_enchantment(cid, super().__new__(cls, cid))  # the enchantment stays on the copy
 
 
 def frantic_escape(extra: int) -> str:

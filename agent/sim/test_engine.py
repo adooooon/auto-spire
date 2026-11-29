@@ -3179,4 +3179,29 @@ hatched = set()
 for s_ in range(200):
     c = solo([], seed=s_); e = c.enemies[0]; c._move_effect(e, "hatch"); hatched.add(e.hp)
 assert hatched == {19, 20, 21, 22}, hatched
+# --- Enchantments (plan 2026-11-28-enchantments, Task 1): data and card copies ---
+from .cards import ENCHANTMENTS, can_enchant, enchantment, enchanted, keywords, DeckCard  # noqa: E402
+assert len(ENCHANTMENTS) == 13 and ENCHANTMENTS[0] == "SHARP" and ENCHANTMENTS[-1] == "GLAM"
+assert can_enchant("STRIKE_IRONCLAD", "SHARP") and not can_enchant("DEFEND_IRONCLAD", "SHARP")  # Attacks only
+assert can_enchant("DEFEND_IRONCLAD", "GOOPY") and not can_enchant("SHRUG_IT_OFF", "GOOPY")  # Defend-tagged
+assert can_enchant("SHRUG_IT_OFF", "NIMBLE") and not can_enchant("STRIKE_IRONCLAD", "NIMBLE")  # GainsBlock
+assert can_enchant("SECOND_WIND", "NIMBLE")  # GainsBlock is the card's override, not the sim's block field
+assert can_enchant("SHRUG_IT_OFF", "IMBUED") and not can_enchant("STRIKE_IRONCLAD", "IMBUED")  # Skills
+assert not can_enchant("WOUND", "ADROIT") and not can_enchant("CLUMSY", "ADROIT")  # Status, Curse
+assert not can_enchant("WHIRLWIND", "SLITHER")  # X-cost
+s_ = enchanted("STRIKE_IRONCLAD", "SHARP", 3)
+assert s_ == "STRIKE_IRONCLAD" and enchantment(s_) == ("SHARP", 3) and not can_enchant(s_, "MOMENTUM")  # one per card
+assert enchantment(upgrade(s_)) == ("SHARP", 3) and upgrade(s_) == "STRIKE_IRONCLAD+"  # Smith keeps it
+assert enchantment(DeckCard(s_)) == ("SHARP", 3)  # a combat copy keeps it
+assert enchantment("STRIKE_IRONCLAD") is None
+assert {"Innate", "Retain"} <= keywords(enchanted("SHRUG_IT_OFF", "ROYALLY_APPROVED", 1))
+assert "Exhaust" in keywords(enchanted("DEFEND_IRONCLAD", "GOOPY", 1)) and "Eternal" in keywords(enchanted("STRIKE_IRONCLAD", "TEZCATARAS_EMBER", 1))
+c = solo([enchanted("STRIKE_IRONCLAD", "SHARP", 3)]); d_ = c.combat_dict()["player"]["hand"][0]
+assert (d_["enchantment"], d_["enchantmentAmount"]) == ("SHARP", 3)
+assert (c.combat_dict()["player"]["drawPile"][0]["enchantment"], c.combat_dict()["player"]["drawPile"][0]["enchantmentAmount"]) == (None, 0)
+c = SimCombat(rng=random.Random(4)); c.fight("MAWLER_NORMAL", [enchanted("STRIKE_IRONCLAD", "SHARP", 3)] + ["DEFEND_IRONCLAD"] * 4)
+assert [enchantment(x) for x in c.hand + c.draw_pile if x == "STRIKE_IRONCLAD"] == [("SHARP", 3)]  # fight() copies it
+c = solo([enchanted("STRIKE_IRONCLAD", "SHARP", 3)]); c.hand[0] = c._free_this_turn(c.hand[0])
+assert enchantment(c.hand[0]) == ("SHARP", 3) and c.cost(c.hand[0]) == 0  # a free-this-turn copy keeps it
+print("enchantment data checks ok")
 print("sim self-check ok")

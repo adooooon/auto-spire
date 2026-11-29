@@ -366,21 +366,88 @@ def base_id(cid: str) -> str:
     return cid[:-1] if is_upgraded(cid) else cid
 
 
+ENCH_FIELDS = ("ench", "ench_amount", "src")  # an enchanted copy's name, amount and the run-deck card it came from
+
+
+def carry_enchantment(src: str, dst: str) -> str:
+    """Copy src's enchantment onto dst (a str subclass); returns dst."""
+    for f in ENCH_FIELDS:
+        if hasattr(src, f):
+            setattr(dst, f, getattr(src, f))
+    return dst
+
+
 class DeckCard(str):
     """A combat copy of a run-deck card (CardModel.DeckVersion is set): deck is that deck card's id. Upgrading it
-    this fight keeps the link; generated cards and clones are plain strs, with no deck card."""
+    this fight keeps the link; generated cards and clones are plain strs, with no deck card. An enchantment rides along."""
 
     def __new__(cls, cid: str, deck: str | None = None):
         card = super().__new__(cls, cid)
         card.deck = deck or cid
-        return card
+        return carry_enchantment(cid, card)
 
 
 def upgrade(cid: str) -> str:
-    """The upgraded id, or cid unchanged if it's upgraded already or can't be (statuses, Wound)."""
+    """The upgraded id, or cid unchanged if it's upgraded already or can't be (statuses, Wound). An enchantment stays."""
     if cid not in UPGRADABLE:
         return cid
-    return DeckCard(cid + "+", cid.deck) if isinstance(cid, DeckCard) else cid + "+"
+    if isinstance(cid, DeckCard):
+        return carry_enchantment(cid, DeckCard(cid + "+", cid.deck))
+    return carry_enchantment(cid, DeckCard(cid + "+")) if enchantment(cid) else cid + "+"
+
+
+# --- Enchantments (EnchantmentModel.cs, Models.Enchantments/<Name>.cs). The order is the observation order. ---
+ENCHANTMENTS = ("SHARP", "ADROIT", "MOMENTUM", "ROYALLY_APPROVED", "SWIFT", "GOOPY", "CLONE", "IMBUED", "TEZCATARAS_EMBER",
+                "SOWN", "SLITHER", "NIMBLE", "GLAM")
+# CardModel.GainsBlock overrides (=> true) among the modeled cards: Nimble's CanEnchant.
+GAINS_BLOCK = frozenset({"ARMAMENTS", "BLOOD_WALL", "COLOSSUS", "DEFEND_IRONCLAD", "EQUILIBRIUM", "EVIL_EYE", "EXPECT_A_FIGHT",
+                         "FINESSE", "FISTICUFFS", "FLAME_BARRIER", "IMPERVIOUS", "IRON_WAVE", "PANIC_BUTTON", "RELAX",
+                         "SECOND_WIND", "SHRUG_IT_OFF", "TAUNT", "THE_GAMBIT", "TRUE_GRIT", "ULTIMATE_DEFEND"})
+# OnEnchant keywords: Royally Approved (Innate, Retain), Goopy (Exhaust), Tezcatara's Ember (Eternal; its cost 0 is in engine.cost).
+ENCHANT_KEYWORDS = {"ROYALLY_APPROVED": frozenset({"Innate", "Retain"}), "GOOPY": frozenset({"Exhaust"}),
+                    "TEZCATARAS_EMBER": frozenset({"Eternal"})}
+
+
+def enchantment(card: str) -> tuple[str, int] | None:
+    name = getattr(card, "ench", None)
+    return (name, card.ench_amount) if name else None
+
+
+def can_enchant(card: str, name: str) -> bool:
+    """EnchantmentModel.CanEnchant: not Status / Curse / Quest, not Unplayable (in the deck), not already enchanted (none of
+    these stack), then the enchantment's own rule."""
+    c = CARDS[card]
+    if enchantment(card) or c.type in ("Status", "Curse", "Quest") or c.cost < 0:
+        return False
+    if name in ("SHARP", "MOMENTUM"):
+        return c.type == "Attack"
+    if name == "ROYALLY_APPROVED":
+        return c.type in ("Attack", "Skill")
+    if name == "GOOPY":
+        return c.defend
+    if name == "IMBUED":
+        return c.type == "Skill"
+    if name == "SLITHER":
+        return not c.x_cost
+    if name == "NIMBLE":
+        return base_id(card) in GAINS_BLOCK
+    return True
+
+
+def enchanted(card: str, name: str, amount: int) -> "DeckCard":
+    """CardCmd.Enchant on a copy of card (same id, deck link kept)."""
+    out = DeckCard(str(card), getattr(card, "deck", None))
+    out.ench, out.ench_amount = name, amount
+    out.src = getattr(card, "src", None)
+    return out
+
+
+def keywords(card: str) -> frozenset[str]:
+    """The card's keywords plus its enchantment's."""
+    c = CARDS[card]
+    own = {k for k, on in (("Exhaust", c.exhaust), ("Ethereal", c.ethereal), ("Retain", c.retain), ("Innate", c.innate)) if on}
+    e = enchantment(card)
+    return frozenset(own | (ENCHANT_KEYWORDS.get(e[0], frozenset()) if e else set()))
 
 
 # CurseCardPool minus the ones with CanBeGeneratedByModifiers false (Greed, Curse of the Bell) and the unmodeled curses.
@@ -427,4 +494,6 @@ def card_to_dict(card_id: str, cost: int, can_play: bool) -> dict:
         "upgraded": up,
         "upgradeLevel": int(up),
         "keywords": ["Exhaust"] * c.exhaust + ["Ethereal", "Unplayable"] * c.ethereal + ["Retain"] * c.retain + ["Innate"] * c.innate,
+        "enchantment": (enchantment(card_id) or (None, 0))[0],
+        "enchantmentAmount": (enchantment(card_id) or (None, 0))[1],
     }
