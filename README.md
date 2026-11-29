@@ -19,7 +19,7 @@ Current results (sim, 500 generated maps):
 - **Act 1:** cleared in 91% of runs.
 - **Act 2:** cleared in 39% of runs. It wins 52% of its Act 2 boss fights (Kaiser Crab 42%, Knowledge Demon 51%, The Insatiable 64%), up from 19% after the first boss retrain and 7% before it. These are on the sim re-synced to the game's 2026-11-20 patch; before the re-sync the same models won 56% (the drop is Knowledge Demon: a strong card, Dominate, became Rare).
 
-The simulator covers all 48 potions, about 70 relics, Neow and the Act 2 Ancients. Everything the sim models follows the game's 2026-11-20 patch (relics, Neow and the Ancients since plan 2c; cards, powers and encounters since the 2026-11-28 re-sync).
+The simulator covers all 48 potions, 183 relics (all but 10 of those the pools and Ancients offer), card enchantments, Neow and the Act 2 Ancients. Everything the sim models follows the game's 2026-11-20 patch (relics, Neow and the Ancients since plan 2c; cards, powers and encounters since the 2026-11-28 re-sync).
 
 The design notes, analyses and results for each stage are in `docs/superpowers/specs/`.
 

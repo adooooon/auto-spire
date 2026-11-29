@@ -567,12 +567,11 @@ Ported to the sim in `agent/sim/potions.py` and `SimCombat.use_potion`; drops an
 | Not modeled (14) | Why |
 |---|---|
 | Razor Tooth | upgrades the deck copy of each Attack or Skill played, and the sim keeps in-combat upgrades off the deck |
-| Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm | enchantments |
 | Gambling Chip, Dolly's Mirror | choosing a card |
 | Dingy Rug, Toolbox | colorless cards |
 | Lasting Candy | 4-card reward offers |
 | Petrified Toad | a new potion (the rock) |
-| Miniature Tent, Mystic Lighter | Miniature Tent lets the player take every rest option (`ShouldDisableRemainingRestSiteOptions`), which the sim's one-choice rest site doesn't do; Mystic Lighter needs enchanted cards |
+| Miniature Tent | lets the player take every rest option (`ShouldDisableRemainingRestSiteOptions`), which the sim's one-choice rest site doesn't do |
 
 ### Drops
 
@@ -736,10 +735,32 @@ Neow (Act 1) and Act 2's Ancient each offer 3 relics, all of `RelicRarity.Ancien
 - **Card rewards:** Driftwood lets a combat card reward be rerolled once, into a fresh offer made the same way (`CardReward.Reroll`). Pael's Wing lets a card reward be sacrificed instead of taken; every 2nd gives a bag relic. A reward can show only 2 alternatives besides the cards (Skip counts as one). Lasting Candy adds a Power to every 2nd combat's offers.
 - **Potion slots:** 3, plus Potion Belt 2, Phial Holster 1 and Alchemical Coffer 4, so up to 10. Sozu blocks every potion gain (rewards, shops, Petrified Toad's rock).
 - **Left out** (`INERT_RELICS`: offered and held, but they do nothing, so a pick is never better than in the game). Each lacks one system:
-  - Enchantments: Gnarled Hammer, Kifuda, Punch Dagger, Royal Stamp, Wing Charm, Mystic Lighter, Electric Shrymp, Pael's Claw, Pael's Growth, Nutritious Soup. Dowsing Rod (a quest card that turns into Abundance after 5 Unknown rooms) and Neow's Sacrifice (Ambergris; the sim adds only its Guilty curse, gone after 5 combats) are also inert.
+  - Dowsing Rod (a quest card that turns into Abundance after 5 Unknown rooms) and Neow's Sacrifice (Ambergris; the sim adds only its Guilty curse, gone after 5 combats). The enchantment relics are modeled since plan 2026-11-28-enchantments (see "Enchantments").
   - Multi-option rests: Miniature Tent. Other characters' card pools: Kaleidoscope, Sea Glass. Free travel: Winged Boots. Extra turns: Pael's Eye. Pets: Pael's Legion. Map changes: Golden Compass. Wax relics: Toy Box.
-- **Partly modeled:** Silken Tress loses all gold but its Glam is left out. Prismatic Gem gives its energy but not its extra card pools. Scroll Boxes takes a random one of its 2 bundles instead of asking. Orobas's "other character" draw is a placeholder (the draw is made, the character isn't used).
+- **Partly modeled:** Prismatic Gem gives its energy but not its extra card pools. Scroll Boxes takes a random one of its 2 bundles instead of asking. Orobas's "other character" draw is a placeholder (the draw is made, the character isn't used).
 - **2026-11-20 patch rules** (from before `decompiled/` was updated to the 2026-11-20 build): Seal of Gold gives 3 gold per energy. Toasty Mittens is a turn-start prompt after the draw (exhaust a hand card of your choice, then +1 Strength). Unsettling Lamp: a target with Artifact doesn't count as the first debuff. Pendulum counts in `BeforeHandDraw` and adds its card in `ModifyHandDraw`. Lasting Candy's counter moves in `BeforeCombatRewardOffered`, after the reward set is populated, and the extra Power comes on odd counts (the 2nd, 4th ... card reward). Brightest Flame loses 2 Max HP; Relax gives 16 Block (18 upgraded).
+
+## Enchantments
+
+A card copy can hold one enchantment (`CardModel.Enchantment`, `Models.Enchantments/<Name>.cs`); the sim keeps it on the card object (`sim/cards.py`: `enchanted`, `enchantment`, `can_enchant`, `keywords`) and copies it into every combat copy. `CardCmd.Enchant` throws if `CanEnchant` is false: never Status, Curse or Quest cards, never an Unplayable deck card, and none of the 13 the sim models stack (`IsStackable` false), so an enchanted card can't take another. Damage and Block additions are additive card modifiers before Strength, Vulnerable, Dexterity and Frail; damage ones count only powered attack hits. `Enchantment.OnPlay` runs right after the card's own `OnPlay` (`CardModel.OnPlayWrapper`).
+
+| Enchantment | Can enchant | Effect |
+|---|---|---|
+| Sharp (n) | Attacks | +n damage |
+| Adroit (n) | any | on play, n Block |
+| Momentum (n) | Attacks | + its ExtraDamage; each play adds n to it (this combat) |
+| Royally Approved | Attacks, Skills | on enchant: Innate and Retain |
+| Swift (n) | any | first play each combat: draw n (then Status Disabled) |
+| Goopy | Defend-tagged | on enchant: Exhaust; Block + (amount - 1); each play adds 1 to the amount, on the deck card too |
+| Clone (n) | any | nothing in combat; Pael's Growth's CLONE rest option adds a copy of every Clone deck card |
+| Imbued | Skills | turn 1: moved to the bottom of the draw pile before the hand draw, then autoplayed when AutoPrePlay starts |
+| Tezcatara's Ember | any | on enchant: cost 0 and Eternal; +3 damage |
+| Sown (n) | any | first play each combat: n energy |
+| Slither | playable, not X-cost | each draw into hand sets its cost this combat to `CombatEnergyCosts.NextInt(4)` |
+| Nimble (n) | `GainsBlock` overrides (20 modeled cards) | +n Block |
+| Glam | any | first play each combat plays it once more (`EnchantPlayCount`) |
+
+**Relics:** Gnarled Hammer (up to 3 deck cards: Sharp 3), Kifuda (up to 3: Adroit 3), Punch Dagger (1: Momentum 5), Royal Stamp (1 of the shuffled enchantable cards: Royally Approved), Electric Shrymp (1: Imbued), Pael's Growth (1: Clone 4, plus the CLONE rest option) ask through `CardSelectCmd.FromDeckForEnchantment`; Pael's Claw (every Defend: Goopy 1) and Nutritious Soup (every Basic Strike: Tezcatara's Ember) enchant on obtain; Wing Charm puts Swift 1 on one random enchantable card of each card reward, and Silken Tress's next card reward is all Glam 1 (`TryModifyCardRewardOptionsLate`); Mystic Lighter adds 9 to an enchanted card's powered hits.
 
 ## The 2026-11-20 patch: cards, powers and encounters
 

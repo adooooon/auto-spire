@@ -83,4 +83,13 @@ Ten relics the sim offers do nothing today because the sim has no enchantments, 
 
 ## Results
 
-(Filled in after the eval.)
+The r2c pair grown into the enchantments layout (`ppo_sts2_sim_ench_g5`, 4,201 -> 4,351 inputs; `ppo_sts2_sim_ench_run_g5`, 4,100 -> 4,264 inputs, 394 -> 396 actions; `test_grow`: the same actions as the r2c pair on 200 recorded run decisions and 43 combat states). No training. Same eval as before (`run.py ... --runs 500 --n 16`, exit 0, `stuck=0`; log `~/projects/sts2-rl-bot/auto-spire/.superpowers/enchant/eval500.log`):
+
+| Pair | Act 1 | Act 2 | Avg floor | Relics | Died: A1 boss / A2 monster / A2 elite / A2 boss |
+|---|---|---|---|---|---|
+| r2c on the re-synced sim (2026-11-28) | 91.2% | 38.6% | 14.0 | 6.42 | 35 / 40 / 35 / 188 |
+| g5 (grown, enchantments modeled) | 91.2% | 38.4% | 14.0 | 6.42 | 35 / 41 / 36 / 187 |
+
+- Act 1 rule met (91.2% against the 89.2% floor). Nothing moved beyond noise: the grown models see enchantments as inputs with zero weights until the retrain, and the 10 relics now doing something are rare picks (6 shop relics, 4 Ancient options).
+- Live: 11 new live checks pass; `sim.validate --enchant` 390 steps, 0 mismatches (see `docs/modding-approach.md`, 2026-11-29).
+- The eval's baseline strategy crashed once on an illegal removal (every Strike Eternal after Nutritious Soup); `run.py` fixed (7168662).
