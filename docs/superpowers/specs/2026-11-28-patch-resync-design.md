@@ -65,7 +65,7 @@ Brightest Flame (2 Max HP) and Relax (16 Block) were already re-synced in plan 2
 
 | Monster | Change | Why no sim change |
 |---|---|---|
-| Tough Egg | hatchling HP is `NextInt(19, 22 + 1)`: 22 is now reachable | the sim already rolls `randint(19, 22)` inclusive, so it now matches (it was 1 HP generous before); pin it with a test |
+| Tough Egg | hatchling HP is `NextInt(19, 22 + 1)`: 22 is now reachable | the sim already rolls `randint(19, 22)` inclusive, so it now matches (before the patch the sim's hatchlings could have 1 more HP than the game's 19-21: harder, never easier); pin it with a test |
 | Tunneler | each move sets `IsStunned = false` first | `IsStunned` is only read by the animator (`Tunneler.cs:171-172`) |
 
 **Powers**
