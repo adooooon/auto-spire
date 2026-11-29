@@ -449,8 +449,8 @@ class Run:
             self.deck[i] = upgrade(self.deck[i])
         elif kind == "store":
             self.tooth.append(self.deck.pop(i))
-        elif kind == "clone":
-            self.add_card(self.deck[i])
+        elif kind == "clone":  # a card of its own (CloneCard), enchantment included
+            self.add_card(enchanted(self.deck[i], *enchantment(self.deck[i])) if enchantment(self.deck[i]) else self.deck[i])
         else:  # transform, transform+
             self.transform(i, upgraded=kind == "transform+")
             self._transformed.append(i)

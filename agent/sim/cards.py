@@ -392,8 +392,12 @@ def upgrade(cid: str) -> str:
     if cid not in UPGRADABLE:
         return cid
     if isinstance(cid, DeckCard):
-        return carry_enchantment(cid, DeckCard(cid + "+", cid.deck))
-    return carry_enchantment(cid, DeckCard(cid + "+")) if enchantment(cid) else cid + "+"
+        up = carry_enchantment(cid, DeckCard(cid + "+", cid.deck))
+    else:
+        up = carry_enchantment(cid, DeckCard(cid + "+")) if enchantment(cid) else cid + "+"
+    if hasattr(cid, "ench_state"):  # CardCmd.Upgrade upgrades the card in place: Swift / Sown / Glam stay fired, Momentum keeps its growth
+        up.ench_state = cid.ench_state
+    return up
 
 
 # --- Enchantments (EnchantmentModel.cs, Models.Enchantments/<Name>.cs). The order is the observation order. ---

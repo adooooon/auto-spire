@@ -1277,4 +1277,13 @@ for d in ("shop", "remove"):
     renv.decision = d
     assert renv.action_masks()[baseline_action(renv, _r2.Random(0), 1)], d
 print("baseline mask checks ok")
+# Final review 3: a stolen enchanted copy leaves the deck by identity; a stolen plain id takes a plain copy, not the enchanted one.
+from types import SimpleNamespace as _NS
+from run_env import take_fight_results
+x = enchanted("STRIKE_IRONCLAD", "SHARP", 3)
+for stolen, left in (([x], [None]), (["STRIKE_IRONCLAD"], [("SHARP", 3)])):
+    renv.reset(seed=1); r = renv.run; r.deck = [x, "STRIKE_IRONCLAD"]
+    take_fight_results(r, _NS(lamp_hit=False, player_hp=r.hp, player_max_hp=r.max_hp, potions=list(r.potions), stolen=stolen, gold_gained=0))
+    assert [enchantment(c) for c in r.deck] == left, (stolen, r.deck)
+print("stolen enchanted card checks ok")
 

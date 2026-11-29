@@ -1238,6 +1238,10 @@ def test_enchant_relics():
     r = got("WING_CHARM"); assert sum(enchantment(c) == ("SWIFT", 1) for c in r.offer()) == 1
     r = got("SILKEN_TRESS"); assert all(enchantment(c) == ("GLAM", 1) for c in r.offer())
     assert all(enchantment(c) is None for c in r.offer())  # the first card reward only
+    # Final review 2: Dolly's Mirror's copy of an enchanted card is a card of its own (Goopy's growth reaches one deck card).
+    r = got("PAELS_CLAW", "DOLLYS_MIRROR"); r.next_reward(); r.deck_pick("DEFEND_IRONCLAD")
+    goopy = [c for c in r.deck if enchantment(c)]
+    assert len(goopy) == 5 and len({id(c) for c in goopy}) == 5 and enchantment(goopy[-1]) == ("GOOPY", 1)
     # Goopy's growth reaches the run's deck card (Goopy.AfterCardPlayed: DeckVersion.Enchantment.Amount++), fight after fight.
     r = got("PAELS_CLAW"); d0 = next(c for c in r.deck if c == "DEFEND_IRONCLAD")
     for want in (2, 3):

@@ -3242,5 +3242,14 @@ assert "SHRUG_IT_OFF" in c.hand
 c._run_enemy_turn = lambda: None; c.player_block = 99; c.end_turn(); assert "SHRUG_IT_OFF" in c.hand  # retained
 # A SimCombat built without fight() (sim.validate's load) can play cards: the play tracking has defaults.
 assert SimCombat()._playing == [] and SimCombat()._copies == {}
+# Final review 1: an in-combat upgrade (Armaments+) keeps the copy's per-combat state: a fired Swift stays fired.
+c = solo([E("DEFEND_IRONCLAD", "SWIFT", 1), "ARMAMENTS+"]); c.draw_pile = ["STRIKE_IRONCLAD"] * 5
+c.play_card(0); c.hand.append(c.discard_pile.pop())  # Swift drew 1; the Defend comes back
+c.play_card(c.hand.index("ARMAMENTS+")); c.play_card(c.hand.index("DEFEND_IRONCLAD+"))
+assert len(c.hand) == 1 and len(c.draw_pile) == 4, (c.hand, c.draw_pile)
+# Final review 3: Thieving Hopper's steal of an enchanted copy records its run-deck card (removed by identity later).
+x = E("STRIKE_IRONCLAD", "SHARP", 3)
+c = SimCombat(rng=random.Random(0)); c.fight("MAWLER_NORMAL", [x]); c.draw_pile, c.discard_pile = [c.hand.pop()], []
+c._steal(c.enemies[0]); assert c.stolen and c.stolen[0] is x, c.stolen
 print("enchantment combat checks ok")
 print("sim self-check ok")

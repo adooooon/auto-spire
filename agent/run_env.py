@@ -126,8 +126,12 @@ def take_fight_results(run, combat) -> None:
     """What a finished fight leaves in the run: HP, potions, the Lava Lamp flag, stolen cards, Hand of Greed's gold."""
     run.fight_hit = combat.lamp_hit
     run.hp, run.max_hp, run.potions = combat.player_hp, combat.player_max_hp, list(combat.potions)
-    for card in combat.stolen:  # Thieving Hopper escaped with it
-        run.deck.remove(card)
+    for card in combat.stolen:  # Thieving Hopper escaped with it: that deck card (by identity), else a plain copy of the id first
+        i = next((i for i, d in enumerate(run.deck) if d is card), None)
+        if i is None:
+            same = [i for i, d in enumerate(run.deck) if d == card]
+            i = next((i for i in same if not enchantment(run.deck[i])), same[0])
+        del run.deck[i]
     run.gold += combat.gold_gained
     # Guilty.AfterCombatEnd: leaves the deck after 5 combats. ponytail: one count for all copies (a second Guilty
     # taken later shares it); per-copy counts when a run can hold two.

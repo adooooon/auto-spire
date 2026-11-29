@@ -2319,7 +2319,8 @@ class SimCombat:
                 break
         if cards:
             pile, i = self.rng.choice(cards)
-            self.stolen.append(pile.pop(i).deck)
+            card = pile.pop(i)
+            self.stolen.append(getattr(card, "src", None) or card.deck)  # an enchanted copy's run-deck card itself
             e.pw["SwipePower"] = 1
 
     def _kill_player(self) -> bool:
