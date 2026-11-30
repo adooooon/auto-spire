@@ -447,7 +447,7 @@ print("act self-check ok")
 from .act import QUEST_CARD, Run, potion_rarity
 from .cards import CARDS
 from .engine import PLAYER_MAX_HP
-from .events import EVENT_ALLOWED, MODELED_EVENTS
+from .events import EVENT_ALLOWED, MODELED_EVENTS, Option
 from .relics import RELICS
 
 
@@ -477,7 +477,7 @@ assert r.deck[-1] == QUEST_CARD and len(r.deck) == n + 1 and CARDS[QUEST_CARD].c
 for s in range(200):
     r = Run(random.Random(s))
     r.start_event("JUNGLE_MAZE_ADVENTURE")
-    (hp, solo, _), (_, join, _) = r.event_opts
+    hp, solo, join = r.event_opts[0].hp_loss, r.event_opts[0].gold, r.event_opts[1].gold
     assert hp == 18 and 135 <= solo < 165 and 35 <= join < 65
 r.hp, g = 50, r.gold
 r.choose_event(0)
@@ -486,12 +486,12 @@ r = ev("JUNGLE_MAZE_ADVENTURE", hp=18, gold=10)  # damage comes first, so a deat
 r.choose_event(0)
 assert r.hp == 0 and r.gold == 10
 r = ev("JUNGLE_MAZE_ADVENTURE", gold=0, hp=5)
-join = r.event_opts[1][1]
+join = r.event_opts[1].gold
 r.choose_event(1)
 assert r.hp == 5 and r.gold == int(join)
 r = ev("JUNGLE_MAZE_ADVENTURE", gold=0)  # (int)(150.7 * 1.25), not int(150.7) * 5 // 4
 r.relics.add("BOWLER_HAT")
-r.event_opts = [(18, 150.7, 0), (0, 50, 0)]
+r.event_opts = [Option(hp_loss=18, gold=150.7), Option(gold=50)]
 r.choose_event(0)
 assert r.gold == 188
 
@@ -503,7 +503,7 @@ golds = set()
 for s in range(300):
     r = Run(random.Random(s))
     r.start_event("SUNKEN_STATUE")
-    golds.add(r.event_opts[1][1])
+    golds.add(r.event_opts[1].gold)
 assert golds == set(range(101, 122))
 r = ev("SUNKEN_STATUE", hp=7, gold=0)
 r.relics.add("DRAGON_FRUIT")  # gold first: Dragon Fruit's +1 max HP also heals 1, so 7 damage leaves 1
@@ -535,9 +535,9 @@ for s in range(100):
     assert r.deck[r.bridge_card] in ("ANGER", "BLOODLETTING")
     r.hp, first = 50, r.deck[r.bridge_card]
     r.choose_event(1)
-    assert r.hp == 47 and r.event == "SLIPPERY_BRIDGE" and r.deck[r.bridge_card] != first and r.event_opts[1][0] == 4
+    assert r.hp == 47 and r.event == "SLIPPERY_BRIDGE" and r.deck[r.bridge_card] != first and r.event_opts[1].hp_loss == 4
     r.choose_event(1)
-    assert r.hp == 43 and r.event_opts[1][0] == 5
+    assert r.hp == 43 and r.event_opts[1].hp_loss == 5
     at_risk, n = r.deck[r.bridge_card], len(r.deck)
     r.choose_event(0)
     assert r.event is None and len(r.deck) == n - 1 and r.deck.count(at_risk) == deck.count(at_risk) - 1
@@ -597,7 +597,7 @@ assert not EVENT_ALLOWED["UNREST_SITE"](type("R", (), {"hp": 57, "max_hp": 80}))
 
 # Unmodeled events are empty rooms that still use up the pool.
 r = Run(random.Random(5))
-r.start_event("TEA_MASTER")
+r.start_event("AMALGAMATOR")  # Act 2's own events stay empty rooms
 assert r.event is None
 print("event checks ok")
 
@@ -1272,3 +1272,194 @@ from sim.relics import RELICS as _R2, relic_rarity as _rr2  # noqa: E402
 assert all(x in _R2 for x in ("BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE"))
 print("event relic checks ok")
 
+
+
+# --- Act 1 events plan, Task 2: Option descriptions and 11 events built from existing pieces ---
+from sim.act import Run as _Run  # noqa: E402
+from sim.cards import CARDS as _CD, enchanted as _ench  # noqa: E402
+from sim.events import EVENT_ALLOWED as _EA, MODELED_EVENTS as _ME  # noqa: E402
+from sim.potions import POTION_POOL as _PP  # noqa: E402
+
+_TEZ = _ench("STRIKE_IRONCLAD", "TEZCATARAS_EMBER", 1)  # Eternal
+
+
+def _ev(name, seed=7, **kw):
+    r = _Run(random.Random(seed))
+    for k, v in kw.items():
+        setattr(r, k, v)
+    r.start_event(name)
+    assert r.event == name
+    return r
+
+
+def _drain(r, want=None):
+    """Answer every queued reward: each deck prompt takes `want` if it can, else its first choice; potions are skipped."""
+    while (rew := r.next_reward()) is not None:
+        if rew[0] == "deck":
+            while r.deck_prompt:
+                ch = r.deck_choices()
+                r.deck_pick(want if want in ch else ch[0])
+        elif rew[0] == "potion":
+            r.potion_drop = None
+
+
+# Aroma of Chaos: transform 1, or upgrade 1.
+r = _ev("AROMA_OF_CHAOS")
+r.choose_event(0)
+assert r.event is None and r.next_reward() == ("deck", ("transform", 1))
+r = _ev("AROMA_OF_CHAOS")
+r.choose_event(1)
+assert r.next_reward() == ("deck", ("upgrade", 1))
+r = _ev("AROMA_OF_CHAOS", deck=[_TEZ] * 5)  # Review Focus 1: nothing transformable, so Let Go's prompt never opens
+r.choose_event(0)
+assert r.event is None and r.next_reward() is None and r.deck == [_TEZ] * 5
+
+# Luminous Choir: the cost is 149 - [0, 49]; remove 2 then Spore Mind, or pay for a bag relic.
+assert {-_ev("LUMINOUS_CHOIR", s, gold=200).event_opts[1].gold for s in range(400)} == set(range(100, 150))
+r = _ev("LUMINOUS_CHOIR", gold=200)
+n = len(r.deck)
+r.choose_event(0)
+assert r.next_reward() == ("deck", ("remove", 2)) and "SPORE_MIND" not in r.deck
+r.deck_pick("STRIKE_IRONCLAD")
+r.deck_pick("STRIKE_IRONCLAD")
+assert r.deck_prompt is None and r.next_reward() is None and r.deck[-1] == "SPORE_MIND" and len(r.deck) == n - 1
+r = _ev("LUMINOUS_CHOIR", gold=200)
+cost, k = -r.event_opts[1].gold, len(r.relics)
+r.choose_event(1)
+assert r.gold == 200 - cost and len(r.relics) == k + 1 and r.relic_log[-1][1] == "event" and r.event_opts[1].relic == "BAG"
+r = _ev("LUMINOUS_CHOIR", gold=99)
+assert r.event_opts[0].available and not r.event_opts[1].available
+
+# Morphic Grove: lose all gold and transform 2, or +5 max HP; IsAllowed counts transformable cards.
+r = _ev("MORPHIC_GROVE", gold=120)
+r.choose_event(0)
+assert r.gold == 0 and r.next_reward() == ("deck", ("transform", 2))
+r = _ev("MORPHIC_GROVE", gold=120)
+m = r.max_hp
+r.choose_event(1)
+assert r.max_hp == m + 5 and r.gold == 120
+r = _Run(random.Random(7))
+r.gold, r.deck = 200, [_TEZ, _TEZ, "BASH"]
+assert not _EA["MORPHIC_GROVE"](r)
+r.deck.append("DEFEND_IRONCLAD")
+assert _EA["MORPHIC_GROVE"](r)
+
+# Sapphire Seed: heal 9 then upgrade 1, or Sown 1.
+r = _ev("SAPPHIRE_SEED", hp=40)
+r.choose_event(0)
+assert r.hp == 49 and r.next_reward() == ("deck", ("upgrade", 1))
+r = _ev("SAPPHIRE_SEED")
+r.choose_event(1)
+assert r.next_reward() == ("deck", ("enchant", 1)) and r.enchant_offer == ("SOWN", 1)
+
+# Unrest Site: heal to full and Poor Sleep, or 8 max HP for a bag relic.
+r = _ev("UNREST_SITE", hp=30)
+r.choose_event(0)
+assert r.hp == r.max_hp and r.deck[-1] == "POOR_SLEEP"
+r = _ev("UNREST_SITE", hp=30)
+k = len(r.relics)
+r.choose_event(1)
+assert r.event_opts[1].max_hp == -8 and len(r.relics) == k + 1
+
+# Wellspring: one potion from the Ironclad + shared pools, or remove 1 then Guilty.
+r = _ev("WELLSPRING")
+r.choose_event(0)
+assert len(r.pending) == 1 and r.pending[0][0] == "potion" and r.pending[0][1] in {p for ps in _PP.values() for p in ps}
+r = _ev("WELLSPRING")
+r.choose_event(1)
+assert r.next_reward() == ("deck", ("remove", 1)) and "GUILTY" not in r.deck
+r.deck_pick("STRIKE_IRONCLAD")
+assert r.next_reward() is None and r.deck[-1] == "GUILTY"
+
+# Whispering Hollow: pay 35 +- 9 for 2 potions, or transform 1 and 9 HP.
+assert {-_ev("WHISPERING_HOLLOW", s, gold=100).event_opts[0].gold for s in range(400)} == set(range(26, 45))
+r = _ev("WHISPERING_HOLLOW", gold=100)
+cost = -r.event_opts[0].gold
+r.choose_event(0)
+assert r.gold == 100 - cost and [k for k, _ in r.pending] == ["potion", "potion"]
+r = _ev("WHISPERING_HOLLOW", gold=100, hp=40)
+r.choose_event(1)
+assert r.next_reward() == ("deck", ("transform", 1))
+r.deck_pick("STRIKE_IRONCLAD")
+assert r.hp == 31 and r.deck_prompt is None
+
+# Wood Carvings: a Basic card becomes Peck or Toric Toughness; Snake is Slither 1, locked if nothing can take it.
+for opt, card in ((0, "PECK"), (2, "TORIC_TOUGHNESS")):
+    r = _ev("WOOD_CARVINGS", deck=["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", "BASH", "ANGER", _TEZ])
+    r.choose_event(opt)
+    assert r.next_reward() == ("deck", ("transform", 1))
+    assert sorted(r.deck_choices()) == ["BASH", "DEFEND_IRONCLAD", "STRIKE_IRONCLAD"], r.deck_choices()
+    r.deck_pick("BASH")
+    assert r.deck == ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD", card, "ANGER", _TEZ] and r.deck_prompt is None, r.deck
+r = _ev("WOOD_CARVINGS")
+r.choose_event(1)
+assert r.next_reward() == ("deck", ("enchant", 1)) and r.enchant_offer == ("SLITHER", 1)
+r = _ev("WOOD_CARVINGS", deck=["POOR_SLEEP", "CLUMSY"])
+assert [o.available for o in r.event_opts] == [True, False, True]
+r = _Run(random.Random(7))
+r.deck = [_TEZ, _TEZ, "ANGER"]
+assert not _EA["WOOD_CARVINGS"](r)
+r.deck.append("DEFEND_IRONCLAD")
+assert _EA["WOOD_CARVINGS"](r)
+
+# Self Help Book: Sharp 2 on an Attack, Nimble 2 on a Skill, Swift 2 on a Power; with none eligible only "leave".
+r = _ev("SELF_HELP_BOOK")
+assert [(o.enchant, o.enchant_amount, o.available) for o in r.event_opts] == [("SHARP", 2, True), ("NIMBLE", 2, True), ("SWIFT", 2, False)]
+r.choose_event(1)
+assert r.next_reward() == ("deck", ("enchant", 1)) and r.enchant_offer == ("NIMBLE", 2)
+assert r.deck_choices() and all(_CD[c].type == "Skill" for c in r.deck_choices()), r.deck_choices()
+r = _ev("SELF_HELP_BOOK")
+r.choose_event(0)
+r.next_reward()
+assert all(_CD[c].type == "Attack" for c in r.deck_choices())
+r = _ev("SELF_HELP_BOOK", deck=["POOR_SLEEP"])
+assert len(r.event_opts) == 1 and r.event_opts[0].available and r.event_opts[0].prompt is None
+r.choose_event(0)
+assert r.event is None and r.next_reward() is None and r.deck == ["POOR_SLEEP"]
+
+# Tea Master: Bone Tea 50, Ember Tea 150, Tea of Discourtesy free; unaffordable ones are locked.
+r = _ev("TEA_MASTER", gold=160)
+assert [(o.available, o.gold, o.relic) for o in r.event_opts] == [
+    (True, -50, "BONE_TEA"), (True, -150, "EMBER_TEA"), (True, 0, "TEA_OF_DISCOURTESY")]
+r.choose_event(1)
+assert r.gold == 10 and "EMBER_TEA" in r.relics and r.relic_state["ember_tea"] == 5
+assert [o.available for o in _ev("TEA_MASTER", gold=100).event_opts] == [True, False, True]
+assert [o.available for o in _ev("TEA_MASTER", gold=40).event_opts] == [False, False, True]
+
+# This or That: 6 HP for [41, 68] gold, or a bag relic and Clumsy.
+assert {_ev("THIS_OR_THAT", s).event_opts[0].gold for s in range(600)} == set(range(41, 69))
+r = _ev("THIS_OR_THAT", hp=40, gold=0)
+g = r.event_opts[0].gold
+r.choose_event(0)
+assert r.hp == 34 and r.gold == g
+r = _ev("THIS_OR_THAT")
+k = len(r.relics)
+r.choose_event(1)
+assert len(r.relics) == k + 1 and r.deck[-1] == "CLUMSY"
+
+# Every new event: each available Option says what choose_event then does.
+for name in _ME[5:]:
+    for s in range(6):
+        for i, o in enumerate(_ev(name, s, gold=200, hp=40).event_opts):
+            if not o.available:
+                continue
+            r = _ev(name, s, gold=200, hp=40)
+            m, relics, n = r.max_hp, set(r.relics), len(r.deck)
+            r.choose_event(i)
+            assert r.gold == 200 + int(o.gold), (name, i, r.gold, o)
+            if o.relic == "BAG":
+                assert len(r.relics) == len(relics) + 1, (name, i)
+            else:
+                assert r.relics == relics | ({o.relic} if o.relic else set()), (name, i)
+                assert r.max_hp == m + o.max_hp and r.hp == min(r.max_hp, 40 - o.hp_loss + o.heal + max(o.max_hp, 0)), (name, i, r.hp, o)
+            assert sum(k == "potion" for k, _ in r.pending) == o.potions, (name, i)
+            first = r.next_reward() if o.prompt else None
+            if o.prompt:
+                assert first == ("deck", (o.prompt, o.prompt_n)), (name, i, first)
+                assert r.enchant_offer == ((o.enchant, o.enchant_amount) if o.enchant else None), (name, i)
+                while r.deck_prompt:
+                    r.deck_pick(r.deck_choices()[0])
+            _drain(r)
+            if o.card:
+                assert o.card in r.deck, (name, i, o.card)
+print("act 1 events task 2 ok")

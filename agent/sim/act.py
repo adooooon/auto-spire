@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from .cards import (CARDS, COLORLESS, COMMONS, CURSE_POOL, ETERNAL, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, can_enchant,
                     enchanted, enchantment, keywords, starter_deck, upgrade)
 from .engine import ENCOUNTERS, HIVE_BOSSES, HIVE_ELITES, HIVE_NORMALS, HIVE_WEAK, PLAYER_MAX_HP
-from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS
+from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS, Option, movable
 from .map import ActMap, Node, generate_map
 from .potions import ANY_TIME, POTION_CAP, POTION_POOL, POTION_SLOTS, USABLE, random_potion
 from .relics import IRONCLAD_RELICS, ancient_options, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
@@ -50,6 +50,7 @@ OBTAIN_DECK = {"PRECISE_SCISSORS": ("remove", 1), "EMPTY_CAGE": ("remove", 2), "
 OBTAIN_ENCHANT = {"GNARLED_HAMMER": ("SHARP", 3, 3, 0), "KIFUDA": ("ADROIT", 3, 3, 0), "PUNCH_DAGGER": ("MOMENTUM", 5, 1, 1),
                   "ROYAL_STAMP": ("ROYALLY_APPROVED", 1, 1, 1), "PAELS_GROWTH": ("CLONE", 4, 1, 1),
                   "ELECTRIC_SHRYMP": ("IMBUED", 1, 1, 1)}
+SELF_HELP = (("SHARP", "Attack"), ("NIMBLE", "Skill"), ("SWIFT", "Power"))  # SelfHelpBook: each enchantment and its card type
 TEA_COMBATS = {"BONE_TEA": 1, "EMBER_TEA": 5, "TEA_OF_DISCOURTESY": 1}  # Models.Relics/<Name>.cs _combatsLeft
 SHEARS_DAMAGE = 16  # PrecariousShears: Unpowered, after its 2 removals
 KINDLE = 5  # PumpkinCandle.kindleAmount
@@ -371,7 +372,7 @@ class Run:
         self.events_visited = 0  # RoomSet.eventsVisited
         self.events_seen: list[str] = []  # every event entered, modeled or not
         self.event: str | None = None  # the modeled event waiting on a choice
-        self.event_opts: list[tuple[int, int, int]] = []  # each option's (HP loss, gold gain, max HP gain)
+        self.event_opts: list[Option] = []  # what each option does
         self.event_log: list[tuple] = []  # (event, option, hp, max_hp, gold) at each choice
         self.fight_hit = True  # the last fight let a blockable hit through (Lava Lamp); run_env.play sets it
         self.lava_ok = False  # Lava Lamp lights the card offers made inside win()
@@ -380,7 +381,10 @@ class Run:
         self.deck_prompt: tuple[str, int] | None = None  # the open deck prompt: (kind, picks left)
         self.enchant_offer: tuple[str, int] | None = None  # an open "enchant" prompt's (enchantment, amount)
         self.enchant_min = 0  # ... and how many picks it needs before it can be closed (deck_done)
-        self._enchant_queue: list[tuple[str, int, int]] = []  # queued enchant prompts' (enchantment, amount, min), in order
+        self._enchant_queue: list[tuple[str, int, int, str | None]] = []  # queued enchant prompts' (enchantment, amount, min,
+        # card type or None), in order
+        self.enchant_type: str | None = None  # the open enchant prompt's card type (Self Help Book)
+        self.transform_to: str | None = None  # an open transform prompt's fixed result (Wood Carvings): Basic cards only
         self._enchant_picks = 0
         self._transformed: list[int] = []  # deck indices a transform prompt has already changed
         self.ancient: str | None = "NEOW"  # the Ancient whose 3 options (ancient_opts) wait for choose_ancient
@@ -408,15 +412,17 @@ class Run:
         """Whether deck copy i can be picked by the open prompt."""
         kind = self.deck_prompt[0]
         if kind == "enchant":
-            return can_enchant(c, self.enchant_offer[0])
+            return can_enchant(c, self.enchant_offer[0]) and self.enchant_type in (None, CARDS[base_id(c)].type)
         if base_id(c) in ETERNAL or "Eternal" in keywords(c) or (kind.startswith("transform") and i in self._transformed):
+            return False
+        if self.transform_to and CARDS[base_id(c)].rarity != "Basic":
             return False
         return not (kind in ("upgrade", "store") and c not in UPGRADABLE)
 
     def _open_deck(self, prompt: tuple[str, int]) -> bool:
         """Open a deck prompt; False (and closed again) if nothing qualifies."""
         if prompt[0] == "enchant":
-            name, amount, self.enchant_min = self._enchant_queue.pop(0)
+            name, amount, self.enchant_min, self.enchant_type = self._enchant_queue.pop(0)
             self.enchant_offer, self._enchant_picks = (name, amount), 0
         self.deck_prompt, self._transformed = prompt, []
         if not self.deck_choices():
@@ -428,7 +434,7 @@ class Run:
             self.lose_hp(self.shears_damage)
             self.shears_damage = 0
         self.deck_prompt = None
-        self.enchant_offer = None
+        self.enchant_offer = self.enchant_type = self.transform_to = None
 
     def deck_done(self) -> None:
         """Close an enchant prompt that allows fewer picks (Gnarled Hammer, Kifuda: 0-3)."""
@@ -452,6 +458,8 @@ class Run:
             self.tooth.append(self.deck.pop(i))
         elif kind == "clone":  # a card of its own (CloneCard), enchantment included
             self.add_card(enchanted(self.deck[i], *enchantment(self.deck[i])) if enchantment(self.deck[i]) else self.deck[i])
+        elif self.transform_to:  # CardCmd.TransformTo<T>
+            self.deck[i] = egg_upgrade(self.transform_to, self.relics)
         else:  # transform, transform+
             self.transform(i, upgraded=kind == "transform+")
             self._transformed.append(i)
@@ -568,6 +576,8 @@ class Run:
             elif kind == "deck":
                 if self._open_deck(what):
                     return kind, what
+            elif kind == "add":  # a card added after an event's prompt (Luminous Choir, Wellspring)
+                self.add_card(what)
             elif kind != "potion":
                 return kind, what
             elif what in USABLE and "SOZU" not in self.relics:
@@ -629,22 +639,54 @@ class Run:
         return event
 
     def start_event(self, event: str) -> None:
-        """Roll the event's variables (CalculateVars). An unmodeled event leaves self.event None: an empty room."""
+        """Roll the event's variables (CalculateVars) and describe its options. An unmodeled event leaves self.event None:
+        an empty room."""
         if event not in MODELED_EVENTS:
             return
-        self.event = event
+        self.event, o, rng, gold = event, Option, self.rng, self.gold
         if event == "BYRDONIS_NEST":
-            self.event_opts = [(0, 0, 7), (0, 0, 0)]
+            opts = [o(max_hp=7), o(card=QUEST_CARD)]
         elif event == "JUNGLE_MAZE_ADVENTURE":  # decimal gold: gain_gold truncates it
-            self.event_opts = [(18, 150 + self.rng.uniform(-15, 15), 0), (0, 50 + self.rng.uniform(-15, 15), 0)]
+            opts = [o(hp_loss=18, gold=150 + rng.uniform(-15, 15)), o(gold=50 + rng.uniform(-15, 15))]
         elif event == "SLIPPERY_BRIDGE":
             self.bridge_card, self.bridge_skipped = None, set()
             self._bridge_roll()
-            self.event_opts = [(0, 0, 0), (3, 0, 0)]
+            opts = [o(), o(hp_loss=3)]
         elif event == "SUNKEN_STATUE":
-            self.event_opts = [(0, 0, 0), (7, 111 + self.rng.randint(-10, 10), 0)]
-        else:  # THE_LEGENDS_WERE_TRUE
-            self.event_opts = [(0, 0, 0), (8, 0, 0)]
+            opts = [o(relic="SWORD_OF_STONE"), o(hp_loss=7, gold=111 + rng.randint(-10, 10))]
+        elif event == "THE_LEGENDS_WERE_TRUE":
+            opts = [o(card=QUEST_CARD), o(hp_loss=8, potions=1)]
+        elif event == "AROMA_OF_CHAOS":
+            opts = [o(prompt="transform", prompt_n=1), o(prompt="upgrade", prompt_n=1)]
+        elif event == "LUMINOUS_CHOIR":
+            cost = 149 - rng.randint(0, 49)
+            opts = [o(prompt="remove", prompt_n=2, card="SPORE_MIND"), o(available=gold >= cost, gold=-cost, relic="BAG")]
+        elif event == "MORPHIC_GROVE":
+            opts = [o(gold=-gold, prompt="transform", prompt_n=2), o(max_hp=5)]
+        elif event == "SAPPHIRE_SEED":
+            opts = [o(heal=9, prompt="upgrade", prompt_n=1), o(prompt="enchant", prompt_n=1, enchant="SOWN", enchant_amount=1)]
+        elif event == "UNREST_SITE":
+            opts = [o(heal=self.max_hp - self.hp, card="POOR_SLEEP"), o(max_hp=-8, relic="BAG")]
+        elif event == "WELLSPRING":
+            opts = [o(potions=1), o(prompt="remove", prompt_n=1, card="GUILTY")]
+        elif event == "WHISPERING_HOLLOW":
+            opts = [o(gold=-(35 + rng.randint(-9, 9)), potions=2), o(hp_loss=9, prompt="transform", prompt_n=1)]
+        elif event == "WOOD_CARVINGS":
+            snake = any(can_enchant(c, "SLITHER") for c in self.deck)
+            opts = [o(prompt="transform", prompt_n=1, card="PECK"),
+                    o(available=snake, prompt="enchant", prompt_n=1, enchant="SLITHER", enchant_amount=1),
+                    o(prompt="transform", prompt_n=1, card="TORIC_TOUGHNESS")]
+        elif event == "SELF_HELP_BOOK":
+            opts = [o(available=any(can_enchant(c, name) and CARDS[base_id(c)].type == t for c in self.deck),
+                      prompt="enchant", prompt_n=1, enchant=name, enchant_amount=2) for name, t in SELF_HELP]
+            if not any(x.available for x in opts):
+                opts = [o()]  # NO_OPTIONS: leave
+        elif event == "TEA_MASTER":
+            opts = [o(available=gold >= 50, gold=-50, relic="BONE_TEA"), o(available=gold >= 150, gold=-150, relic="EMBER_TEA"),
+                    o(relic="TEA_OF_DISCOURTESY")]
+        else:  # THIS_OR_THAT
+            opts = [o(hp_loss=6, gold=rng.randint(41, 68)), o(relic="BAG", card="CLUMSY")]
+        self.event_opts = opts
 
     def _bridge_roll(self) -> None:
         """SlipperyBridge.GetNewRandomCard: skipped copies stay out unless nothing else is left."""
@@ -658,11 +700,12 @@ class Run:
 
     def choose_event(self, option: int) -> None:
         """Apply an option. self.event stays set while the event goes on; check hp for a death."""
-        event, (hp, gold, max_hp) = self.event, self.event_opts[option]
+        event, opt = self.event, self.event_opts[option]
+        assert opt.available, (event, option)
         self.event_log.append((event, option, self.hp, self.max_hp, self.gold))
         if event == "SLIPPERY_BRIDGE" and option == 1:  # hold on: pay, and a new card is at risk, for 1 HP more
-            self.lose_hp(hp)
-            self.event_opts = [(0, 0, 0), (hp + 1, 0, 0)]
+            self.lose_hp(opt.hp_loss)
+            self.event_opts = [Option(), Option(hp_loss=opt.hp_loss + 1)]
             self._bridge_roll()
             return
         self.event = None
@@ -670,25 +713,64 @@ class Run:
             del self.deck[self.bridge_card]
         elif event == "BYRDONIS_NEST":
             if option == 0:
-                self.gain_max_hp(max_hp)
+                self.gain_max_hp(opt.max_hp)
             else:
                 self.add_card(QUEST_CARD)
         elif event == "JUNGLE_MAZE_ADVENTURE":  # damage first
-            self.lose_hp(hp)
+            self.lose_hp(opt.hp_loss)
             if self.hp > 0:
-                self.gain_gold(gold)
+                self.gain_gold(opt.gold)
         elif event == "SUNKEN_STATUE":  # gold first
             if option == 0:
                 self.obtain("SWORD_OF_STONE", "event")  # ponytail: needs 5 elites to do anything; Act 1 never has them
             else:
-                self.gain_gold(gold)
-                self.lose_hp(hp)
-        elif option == 0:  # The Legends Were True
-            self.add_card(QUEST_CARD)
+                self.gain_gold(opt.gold)
+                self.lose_hp(opt.hp_loss)
+        elif event == "THE_LEGENDS_WERE_TRUE":
+            if option == 0:
+                self.add_card(QUEST_CARD)
+            else:
+                self.lose_hp(opt.hp_loss)
+                # a uniform pick over both pools, unlike rolled drops
+                self.pending.append(("potion", self.rng.choice([p for pool in POTION_POOL.values() for p in pool])))
         else:
-            self.lose_hp(hp)
-            # a uniform pick over both pools, unlike rolled drops
-            self.pending.append(("potion", self.rng.choice([p for pool in POTION_POOL.values() for p in pool])))
+            self._apply_option(event, opt)
+
+    def _apply_option(self, event: str, opt: Option) -> None:
+        """The newer events, in the order their sources run: damage (This or That's Plain; Whispering Hollow's Hug hurts
+        after its transform in the game, but nothing in between depends on HP), gold, max HP, heal, relic, the deck prompt,
+        then the card it adds (after the prompt, so a remove can't take it), then potion rewards."""
+        if opt.hp_loss:
+            self.lose_hp(opt.hp_loss)
+            if self.hp <= 0:
+                return
+        if opt.gold < 0:  # PlayerCmd.LoseGold
+            self.gold += int(opt.gold)
+        elif opt.gold:
+            self.gain_gold(opt.gold)
+        if opt.max_hp > 0:
+            self.gain_max_hp(opt.max_hp)
+        elif opt.max_hp:
+            self.lose_max_hp(-opt.max_hp)
+        if opt.heal:
+            self.heal(opt.heal)
+        if opt.relic == "BAG":
+            self.relic_from_bag("event")
+        elif opt.relic:
+            self.obtain(opt.relic, "event")
+        if opt.prompt == "enchant":
+            self._enchant_queue.append((opt.enchant, opt.enchant_amount, 1, dict(SELF_HELP).get(opt.enchant) if event == "SELF_HELP_BOOK" else None))
+        if opt.prompt:
+            self.pending.append(("deck", (opt.prompt, opt.prompt_n)))
+        if opt.prompt == "transform" and opt.card:
+            self.transform_to = opt.card  # pending was empty, so this prompt is the next to open; closing it clears this
+        elif opt.card and opt.prompt:
+            self.pending.append(("add", opt.card))
+        elif opt.card:
+            self.add_card(opt.card)
+        for _ in range(opt.potions):  # Wellspring: one pick from both pools (PlayerRng.Rewards); Whispering Hollow: rolled drops
+            pool = [p for ps in POTION_POOL.values() for p in ps]
+            self.pending.append(("potion", self.rng.choice(pool) if event == "WELLSPRING" else roll_potions(self.rng)[0]))
 
     def encounter(self, room: str) -> str:
         if room == "Boss":
@@ -949,7 +1031,7 @@ class Run:
         if relic in OBTAIN_ENCHANT:  # ponytail: Royal Stamp's UnstableShuffle of the options only orders the screen; its rng draw is skipped
             name, amount, picks, least = OBTAIN_ENCHANT[relic]
             self.pending.append(("deck", ("enchant", picks)))
-            self._enchant_queue.append((name, amount, least))
+            self._enchant_queue.append((name, amount, least, None))
         if relic in ("PAELS_CLAW", "NUTRITIOUS_SOUP"):  # every eligible deck card (Nutritious Soup: Basic Strikes)
             name = "GOOPY" if relic == "PAELS_CLAW" else "TEZCATARAS_EMBER"
             self.deck = [enchanted(c, name, 1) if can_enchant(c, name) and (relic == "PAELS_CLAW" or (
