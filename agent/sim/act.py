@@ -50,6 +50,7 @@ OBTAIN_DECK = {"PRECISE_SCISSORS": ("remove", 1), "EMPTY_CAGE": ("remove", 2), "
 OBTAIN_ENCHANT = {"GNARLED_HAMMER": ("SHARP", 3, 3, 0), "KIFUDA": ("ADROIT", 3, 3, 0), "PUNCH_DAGGER": ("MOMENTUM", 5, 1, 1),
                   "ROYAL_STAMP": ("ROYALLY_APPROVED", 1, 1, 1), "PAELS_GROWTH": ("CLONE", 4, 1, 1),
                   "ELECTRIC_SHRYMP": ("IMBUED", 1, 1, 1)}
+TEA_COMBATS = {"BONE_TEA": 1, "EMBER_TEA": 5, "TEA_OF_DISCOURTESY": 1}  # Models.Relics/<Name>.cs _combatsLeft
 SHEARS_DAMAGE = 16  # PrecariousShears: Unpowered, after its 2 removals
 KINDLE = 5  # PumpkinCandle.kindleAmount
 GLASS_EYE = ("COMMON", "COMMON", "UNCOMMON", "UNCOMMON", "RARE")
@@ -743,6 +744,8 @@ class Run:
         """AfterCombatEnd of the won fight: Pumpkin Candle's Kindle, Fishing Rod (Monster rooms), Lasting Candy's count and
         Pael's Tooth giving one stored card back, upgraded."""
         st = self.relic_state
+        if "CHOSEN_CHEESE" in self.relics:  # ChosenCheese.AfterCombatEnd
+            self.gain_max_hp(1)
         if "PUMPKIN_CANDLE" in self.relics:
             st["kindle"] = max(st.get("kindle", 0) - 1, 0)
         if "FISHING_ROD" in self.relics and room == "Monster":
@@ -910,6 +913,8 @@ class Run:
     def obtain(self, relic: str, source: str) -> None:
         self.relics.add(relic)
         self.relic_log.append((relic, source))
+        if relic in TEA_COMBATS:  # CombatsLeft, spent by engine.py's fight hooks
+            self.relic_state[relic.lower()] = TEA_COMBATS[relic]
         if relic == "STRAWBERRY":
             self.gain_max_hp(7)
         elif relic == "PEAR":

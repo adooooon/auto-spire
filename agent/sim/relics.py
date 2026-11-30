@@ -86,7 +86,11 @@ RUN_RELICS = frozenset({
     "ASTROLABE", "SCROLL_BOXES", "NEOWS_BONES",
     "GNARLED_HAMMER", "KIFUDA", "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM", "PAELS_CLAW", "PAELS_GROWTH", "ELECTRIC_SHRYMP",
     "NUTRITIOUS_SOUP",  # enchantments (plan 2026-11-28-enchantments); Mystic Lighter's effect is in combat
+    # Act 1 events' relics (RelicRarity.Event, never in a bag). The teas' counters are set on obtain (act.py) and spent in
+    # fights (engine.py); like Mystic Lighter they stay out of COMBAT_RELICS (a random combat relic would have no counter).
+    "BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE",
 })
+EVENT_RELICS = frozenset({"BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE"})
 # The relics with an effect inside a fight (the combat env's random relics draw only from these).
 COMBAT_RELICS = frozenset({
     "AKABEKO", "ANCHOR", "ART_OF_WAR", "BAG_OF_MARBLES", "BAG_OF_PREPARATION", "BEATING_REMNANT", "BELLOWS", "BELT_BUCKLE",
@@ -105,7 +109,7 @@ COMBAT_RELICS = frozenset({
 })
 UPGRADE_RELICS = frozenset({"WAR_PAINT", "WHETSTONE", "MINIATURE_CANNON", "STONE_CRACKER", "BELLOWS", "FROZEN_EGG", "MOLTEN_EGG", "TOXIC_EGG", "GIRYA", "SHOVEL", "LAVA_LAMP"})
 # ^ the relics the card-upgrades plan modeled (upgrades, Lift, Dig)
-RELICS = (frozenset(r for ids in RELIC_POOL.values() for r in ids) | ANCIENT_RELICS) - INERT_RELICS
+RELICS = (frozenset(r for ids in RELIC_POOL.values() for r in ids) | ANCIENT_RELICS | EVENT_RELICS) - INERT_RELICS
 RELIC_IDS = sorted(RELICS)
 NOT_IN_SHOPS = frozenset({"AMETHYST_AUBERGINE", "BOWLER_HAT", "LUCKY_FYSH", "OLD_COIN", "THE_COURIER"})  # IsAllowedInShops => false
 
@@ -115,7 +119,7 @@ IRONCLAD_RELICS = frozenset({"BRIMSTONE", "CHARONS_ASHES", "DEMON_TONGUE", "PAPE
 
 
 def relic_rarity(relic: str) -> str:
-    return next(r for r, ids in RELIC_POOL.items() if relic in ids)
+    return "EVENT" if relic in EVENT_RELICS else next(r for r, ids in RELIC_POOL.items() if relic in ids)
 
 
 def neow_options(rng: random.Random, run) -> list[str]:

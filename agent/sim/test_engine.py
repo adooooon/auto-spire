@@ -729,12 +729,12 @@ def _no_relic_trace() -> str:
 # can both reorder piles (an index pick leaves a different order than remove-first-equal); which of them moved it is not isolated.
 assert _no_relic_trace() == "524e2dc717ea07b5907f37cb745af514eed62b0a9e12506bd1ff4031979d19ee"  # re-pinned at the 2026-11-20 card re-sync
 # --- relics (sim/relics.py) ---------------------------------------------------------------------
-from .relics import ANCIENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rarity  # noqa: E402
+from .relics import ANCIENT_RELICS, EVENT_RELICS, INERT_RELICS, RELIC_POOL, RELICS, relic_rarity  # noqa: E402
 from .potions import MAX_POTION_SLOTS  # noqa: E402
 
 assert [len(v) for v in RELIC_POOL.values()] == [26, 32, 38, 26]
 assert len({r for v in RELIC_POOL.values() for r in v}) == 122 and len(INERT_RELICS) == 10  # 10 left inert by the enchantments plan
-assert len(RELICS) == 122 + len(ANCIENT_RELICS) - len(INERT_RELICS)
+assert len(RELICS) == 122 + len(ANCIENT_RELICS) + len(EVENT_RELICS) - len(INERT_RELICS)
 assert [len([r for r in v if r in RELICS]) for v in RELIC_POOL.values()] == [26, 32, 38, 25]  # + 6 enchantment shop relics
 assert relic_rarity("VAJRA") == "COMMON" and relic_rarity("BRIMSTONE") == "SHOP" and MAX_POTION_SLOTS == 5
 
@@ -1885,6 +1885,7 @@ SPECIAL = {
     "NEOWS_FURY": ((), None, dmg, 10, 14),  # the discard prompt is tested in test_ancient_cards
     "RELAX": ((), None, lambda c: (c.player_block, c.pw["DrawCardsNextTurnPower"]), (16, 2), (18, 3)),
     "BRIGHTEST_FLAME": ((), None, lambda c: (c.energy, len(c.hand)), (12, 2), (13, 3)),
+    "TORIC_TOUGHNESS": ((), None, lambda c: (c.player_block, c.toric), (5, [[5, 2]]), (7, [[7, 2]])),  # Act 1 events plan
 }
 assert set(SPECIAL) == {c for c in UPGRADABLE if CARDS[c].special and not CARDS[c].colorless}
 for cid, (hand_, setup, measure, want_b, want_u) in SPECIAL.items():
@@ -2909,7 +2910,7 @@ def test_relic_data():
     from .relics import ANCIENTS, COMBAT_RELICS, DARV_SETS, NEOW_CURSE, NEOW_PAIRS, NEOW_PARTNER, NEOW_POSITIVE
     pool = {r for v in RELIC_POOL.values() for r in v}
     assert len(ANCIENT_RELICS) == 71 and not ANCIENT_RELICS & pool and "MASSIVE_SCROLL" not in ANCIENT_RELICS | pool
-    assert not INERT_RELICS & RELICS and RELICS == (pool | ANCIENT_RELICS) - INERT_RELICS and COMBAT_RELICS <= RELICS
+    assert not INERT_RELICS & RELICS and RELICS == (pool | ANCIENT_RELICS | EVENT_RELICS) - INERT_RELICS and COMBAT_RELICS <= RELICS
     assert len(NEOW_CURSE) == 10 and len(NEOW_POSITIVE) == 13 and NEOW_PAIRS[0] == ("LAVA_ROCK", "SMALL_CAPSULE")
     assert NEOW_PARTNER["PRECARIOUS_SHEARS"] == ("PRECISE_SCISSORS",) and {p for v in NEOW_PARTNER.values() for p in v} <= set(NEOW_POSITIVE)
     assert NEOW_PARTNER["NEOWS_SACRIFICE"] == ("PHIAL_HOLSTER", "LOST_COFFER") and {"DOWSING_ROD", "NEOWS_SACRIFICE"} <= INERT_RELICS
@@ -3252,4 +3253,31 @@ x = E("STRIKE_IRONCLAD", "SHARP", 3)
 c = SimCombat(rng=random.Random(0)); c.fight("MAWLER_NORMAL", [x]); c.draw_pile, c.discard_pile = [c.hand.pop()], []
 c._steal(c.enemies[0]); assert c.stolen and c.stolen[0] is x, c.stolen
 print("enchantment combat checks ok")
+# --- Act 1 events plan, Task 1: event cards, Toric Toughness's power, the teas ---
+from .cards import CARDS as _C2, UPGRADABLE as _UP2  # noqa: E402
+c = solo(["PECK"]); c.strength = 1; e = c.enemies[0]; e.vulnerable = 2; hp = e.hp
+c.play_card(0, 1)
+assert hp - e.hp == 3 * ((2 + 1) * 3 // 2), (hp, e.hp)  # 3 hits of (2 + Strength) x Vulnerable
+assert _C2["PECK"].cost == 1 and _C2["PECK"].rarity == "Event" and "PECK" in _UP2 and _C2["PECK+"].hits == 4
+c = solo(["TORIC_TOUGHNESS"]); c.draw_pile = ["DEFEND_IRONCLAD"] * 20
+c.play_card(0); assert c.player_block == 5 and c.energy == 1, (c.player_block, c.energy)
+seen = []
+for _ in range(3):  # Block clears at each turn start, then the power's 5 again for 2 turns
+    c.end_turn(); seen.append((c.player_block, len(c.toric)))
+assert seen == [(5, 1), (5, 0), (0, 0)], seen
+assert _C2["TORIC_TOUGHNESS+"].block == 7 and _C2["TORIC_TOUGHNESS"].cost == 2
+c = solo(["SPORE_MIND", "POOR_SLEEP"])
+assert c.can_play("SPORE_MIND") and not c.can_play("POOR_SLEEP")
+c.play_card(0); assert c.exhaust_pile == ["SPORE_MIND"] and c.energy == 2
+c.end_turn(); assert "POOR_SLEEP" in c.hand, c.hand  # Retain
+# Bone Tea: the turn-1 hand is upgraded once; Ember Tea: +2 Strength for 5 fights; Tea of Discourtesy: 2 Dazed, first fight only.
+st = {"bone_tea": 1, "ember_tea": 5, "tea_of_discourtesy": 1}
+seen = []
+for k in range(6):
+    c = SimCombat(rng=random.Random(k)); c.relics = {"BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY"}; c.relic_state = st
+    c.fight("MAWLER_NORMAL", ["STRIKE_IRONCLAD"] * 10)
+    seen.append((all(x.endswith("+") for x in c.hand if x != "DAZED"), c.strength, (c.draw_pile + c.hand).count("DAZED")))
+assert seen[0] == (True, 2, 2) and seen[1] == (False, 2, 0) and [s[1] for s in seen] == [2, 2, 2, 2, 2, 0], seen
+assert st == {"bone_tea": 0, "ember_tea": 0, "tea_of_discourtesy": 0}, st
+print("event cards and teas ok")
 print("sim self-check ok")

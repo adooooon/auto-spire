@@ -705,7 +705,8 @@ class SimCombat:
     hp_lost_this_turn: bool = False  # Spite
     tender_plays: int = 0  # TenderPower: Strength and Dexterity lost this turn, returned at its end
     facing: str = "Right"  # SurroundedPower: x1.5 from the arm behind the player
-    stolen: list = field(default_factory=list)  # Thieving Hopper: cards gone from the deck unless it's killed
+    stolen: list = field(default_factory=list)
+    toric: list = field(default_factory=list)  # ToricToughnessPower instances (Instanced): [block, turns left] each  # Thieving Hopper: cards gone from the deck unless it's killed
     attack_plays: int = 0  # this turn, per play (One-Two Punch counts twice): Stomp, Juggling
     skill_plays: int = 0  # the same for Skills (Nostalgia counts both)
     block_plays: list[int] = field(default_factory=list)  # card plays that gained block this turn (Unmovable)
@@ -778,7 +779,7 @@ class SimCombat:
 
     def fight(self, encounter: str, deck: list[str] | None = None) -> None:
         # A play abandoned at a prompt never finishes, so its depth and Rupture count go too.
-        self.tender_plays, self.facing, self.stolen = 0, "Right", []
+        self.tender_plays, self.facing, self.stolen, self.toric = 0, "Right", [], []
         self.gold_gained, self.combat_plays, self._dealt = 0, 0, 0
         self.replays, self._pinned, self.played_now, self.played_last = {}, [], [], []
         self._playing, self._copies = [], {}  # the copies being played (innermost last); play id -> copy
@@ -821,6 +822,13 @@ class SimCombat:
             self._gain_strength(2)
         if "ANCHOR" in R:
             self._gain_block(10)
+        if "EMBER_TEA" in R and self.relic_state.get("ember_tea", 0) > 0:  # EmberTea.AfterRoomEntered: 5 combats
+            self._gain_strength(2)
+            self.relic_state["ember_tea"] -= 1
+        if "TEA_OF_DISCOURTESY" in R and self.relic_state.get("tea_of_discourtesy", 0) > 0:  # BeforeCombatStart, once
+            for _ in range(2):  # CardPilePosition.Random
+                self.draw_pile.insert(self.rng.randint(0, len(self.draw_pile)), "DAZED")
+            self.relic_state["tea_of_discourtesy"] -= 1
         if self.relic_state.get("girya"):  # Girya.AfterRoomEntered: Strength = times lifted
             self._gain_strength(self.relic_state["girya"])
         if "STONE_CRACKER" in R:  # upgrades 2 random upgradable draw-pile cards (this fight only)
@@ -1537,6 +1545,10 @@ class SimCombat:
             room = min(2 + up, MAX_HAND_SIZE - len(self.hand))
             if room > 0 and self.in_combat:
                 self._ask("discard_multi", cid, most=room)
+        elif b == "TORIC_TOUGHNESS":  # the power keeps the Block this play actually gained (SetBlock(blockAmount))
+            before = self.player_block
+            self._gain_block(card.block, card=True)
+            self.toric.append([self.player_block - before, 2])
         elif b == "RELAX":  # Cards 2, Energy 2; +1 each
             self._gain_block(card.block, card=True)
             self._apply_power("DrawCardsNextTurnPower", 2 + up)
@@ -2457,6 +2469,11 @@ class SimCombat:
         if self.round > 1 and not self.pw.get("BarricadePower"):
             self.player_block = min(self.player_block, 10) if "STURDY_CLAMP" in R else 0
         # AfterBlockCleared (unconditional, so Barricade doesn't skip it); powers before relics
+        for t in list(self.toric):  # ToricToughnessPower.AfterBlockCleared: its Block (Unpowered), then Decrement
+            self._gain_block(t[0])
+            t[1] -= 1
+            if t[1] <= 0:
+                self.toric.remove(t)
         if self.pw.get("SelfFormingClayPower"):
             self._gain_block(self.pw.pop("SelfFormingClayPower"))
         if self.pw.get("BlockNextTurnPower"):  # Prolong. ponytail: player powers in this order, not their apply order
@@ -2527,6 +2544,10 @@ class SimCombat:
         if self.round == 1:
             draw = min(max(draw, len([c for c in self.draw_pile if "Innate" in keywords(c)])), MAX_HAND_SIZE)
         self._draw(draw, hand_draw=True)
+        # BoneTea.AfterPlayerTurnStart: turn 1 of its one combat, the hand is upgraded. ponytail: before Toasty Mittens (held order).
+        if "BONE_TEA" in R and self.round == 1 and self.relic_state.get("bone_tea", 0) > 0:
+            self.hand[:] = [upgrade(c) if c in UPGRADABLE else c for c in self.hand]
+            self.relic_state["bone_tea"] -= 1
         # AfterPlayerTurnStart (the 2026-11-20 patch moved Toasty Mittens here: exhaust a hand card of your choice, then +1 Strength).
         # ponytail: relic hook order assumed before the powers'; the prompt is skipped (all exhausted) with at most 1 card in hand.
         if "TOASTY_MITTENS" in R and self.in_combat and not self._ending():

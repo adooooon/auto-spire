@@ -1263,3 +1263,12 @@ from sim.act import TAGS  # noqa: E402
 assert TAGS["SLITHERING_STRANGLER_NORMAL"] == {"Jaxfruit", "Slimes"}
 assert TAGS["SNAPPING_JAXFRUIT_NORMAL"] == {"Mushroom", "Jaxfruit"}
 print("patch re-sync tag checks ok")
+# Act 1 events plan, Task 1: Chosen Cheese +1 max HP after each won fight; the teas' counters start on obtain.
+r = got("CHOSEN_CHEESE"); m = r.max_hp; r.win("Monster"); r.win("Monster")
+assert r.max_hp == m + 2, (m, r.max_hp)
+r = got("BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY")
+assert (r.relic_state["bone_tea"], r.relic_state["ember_tea"], r.relic_state["tea_of_discourtesy"]) == (1, 5, 1)
+from sim.relics import RELICS as _R2, relic_rarity as _rr2  # noqa: E402
+assert all(x in _R2 for x in ("BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE"))
+print("event relic checks ok")
+

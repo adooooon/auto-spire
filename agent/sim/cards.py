@@ -89,6 +89,12 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     # Eternal (never removed or transformed): Neow's Cursed Pearl / Calling Bell.
     CardDef("GREED", "Greed", "Curse", -1, "None", rarity="Curse", generated=False),
     CardDef("CURSE_OF_THE_BELL", "Curse of the Bell", "Curse", -1, "None", rarity="Curse", generated=False),
+    # Act 1 events' curses: Luminous Choir's Spore Mind (a playable 1-cost curse, Exhaust) and Unrest Site's Poor Sleep.
+    CardDef("SPORE_MIND", "Spore Mind", "Curse", 1, "None", rarity="Curse", exhaust=True, generated=False),
+    CardDef("POOR_SLEEP", "Poor Sleep", "Curse", -1, "None", rarity="Curse", retain=True, generated=False),
+    # Wood Carvings' event cards (CardRarity.Event). Toric Toughness: 5 Block, and again after each of the next 2 block clears.
+    CardDef("PECK", "Peck", "Attack", 1, "AnyEnemy", rarity="Event", damage=2, hits=3, generated=False),
+    CardDef("TORIC_TOUGHNESS", "Toric Toughness", "Skill", 2, "Self", rarity="Event", block=5, special=True, generated=False),
     # Ancient cards (the Ancients' relics add them) and tokens.
     CardDef("NEOWS_FURY", "Neow's Fury", "Attack", 1, "AnyEnemy", rarity="Ancient", damage=10, exhaust=True, special=True,
             generated=False),  # then up to 2 discard cards to hand
@@ -349,6 +355,7 @@ UPGRADES: dict[str, dict] = {
     "THE_BOMB": {},  # engine: 50 damage instead of 40
     "THE_GAMBIT": dict(block=75), "THINKING_AHEAD": dict(exhaust=False), "THRUMMING_HATCHET": dict(damage=14),
     "NEOWS_FURY": dict(damage=14), "BREAK": dict(damage=30, vulnerable=7), "RELAX": dict(block=18),
+    "PECK": dict(hits=4), "TORIC_TOUGHNESS": dict(block=7),
     "BRIGHTEST_FLAME": dict(energy=3, draw=3), "CORRUPTION": dict(cost=2), "LUMINESCE": dict(energy=3),
     "ULTIMATE_DEFEND": dict(block=15), "ULTIMATE_STRIKE": dict(damage=20), "VOLLEY": dict(damage=14),
 }
