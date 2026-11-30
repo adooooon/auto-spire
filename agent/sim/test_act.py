@@ -1438,7 +1438,8 @@ r.choose_event(1)
 assert len(r.relics) == k + 1 and r.deck[-1] == "CLUMSY"
 
 # Every new event: each available Option says what choose_event then does.
-for name in _ME[5:]:
+for name in ("AROMA_OF_CHAOS", "LUMINOUS_CHOIR", "MORPHIC_GROVE", "SAPPHIRE_SEED", "UNREST_SITE", "WELLSPRING",
+             "WHISPERING_HOLLOW", "WOOD_CARVINGS", "SELF_HELP_BOOK", "TEA_MASTER", "THIS_OR_THAT"):
     for s in range(6):
         for i, o in enumerate(_ev(name, s, gold=200, hp=40).event_opts):
             if not o.available:
@@ -1463,3 +1464,136 @@ for name in _ME[5:]:
             if o.card:
                 assert o.card in r.deck, (name, i, o.card)
 print("act 1 events task 2 ok")
+
+
+# --- Act 1 events plan, Task 3: Tablet of Truth, card grids, Future of Potions, Dense Vegetation, Act 2 ---
+from sim.engine import encounter_roster as _roster  # noqa: E402
+from sim.cards import UPGRADABLE as _UPG, base_id as _bid  # noqa: E402
+from sim.engine import SimCombat as _SC  # noqa: E402
+from sim.events import HIVE_EVENT_ALLOWED as _HEA, Option as _Opt  # noqa: E402
+
+_up = lambda r: sum(c.endswith("+") for c in r.deck)  # noqa: E731
+
+# Tablet of Truth: Decipher costs 3, 6, 12, 24, then max HP - 1; one random upgrade each, the 5th upgrades all.
+r = _ev("TABLET_OF_TRUTH")
+assert r.max_hp == 80 and [(o.max_hp, o.prompt, o.kills, o.heal) for o in r.event_opts] == [(-3, "random_upgrade", False, 0), (0, None, False, 20)]
+costs = []
+for k in range(5):
+    m, before = r.max_hp, _up(r)
+    costs.append(-r.event_opts[0].max_hp)
+    r.choose_event(0)
+    assert r.max_hp == m - costs[-1]
+    if k < 4:
+        assert _up(r) == before + 1 and r.event == "TABLET_OF_TRUTH" and r.tablet_page == k + 1, (k, r.event)
+        assert len(r.event_opts) == 2 and r.event_opts[1] == _Opt() and r.tablet_cost == -r.event_opts[0].max_hp
+assert costs == [3, 6, 12, 24, 34] and r.event is None and not any(c in _UPG for c in r.deck), r.deck
+r = _ev("TABLET_OF_TRUTH")
+r.choose_event(0)
+r.choose_event(0)
+r.choose_event(0)
+r.choose_event(0)
+assert r.event_opts[0].prompt == "upgrade_all"
+r = _ev("TABLET_OF_TRUTH")
+r.choose_event(0)
+r.choose_event(1)  # Give Up
+assert r.event is None and r.max_hp == 77
+r = _ev("TABLET_OF_TRUTH", hp=50)
+r.choose_event(1)  # Smash
+assert r.event is None and r.hp == 70
+r = _ev("TABLET_OF_TRUTH", max_hp=3, hp=3)  # Review Focus 2: max HP <= the cost kills
+assert r.event_opts[0].kills
+r.choose_event(0)
+assert (r.hp, r.max_hp) == (0, 1)
+r = _ev("TABLET_OF_TRUTH", max_hp=10, hp=10)
+r.choose_event(0)
+r.choose_event(0)
+assert r.max_hp == 1 and r.event_opts[0].kills and r.tablet_cost == 12
+r.choose_event(0)
+assert (r.hp, r.max_hp) == (0, 1)
+
+# Brain Leech: pick 1 of a 5-card grid (must take one), or 5 HP for a colorless 3-card reward.
+r = _ev("BRAIN_LEECH")
+r.choose_event(0)
+kind, (cards, picks, least) = r.next_reward()
+assert kind == "grid" and len(cards) == 5 and (picks, least) == (1, 1) and r.grid == cards and (r.grid_picks, r.grid_min) == (1, 1)
+n, pick = len(r.deck), cards[2]
+r.grid_pick(pick)
+assert r.grid is None and r.deck[-1] == pick and len(r.deck) == n + 1 and r.next_reward() is None
+r = _ev("BRAIN_LEECH", hp=40)
+r.choose_event(1)
+kind, cards = r.next_reward()
+assert r.hp == 35 and kind == "cards" and len(cards) == 3 and all(_CD[c].colorless for c in cards), cards
+
+# Room Full of Cheese: pick 2 of 8 Commons (both required), or 14 HP for Chosen Cheese.
+r = _ev("ROOM_FULL_OF_CHEESE")
+r.choose_event(0)
+kind, (cards, picks, least) = r.next_reward()
+assert kind == "grid" and len(set(cards)) == 8 and (picks, least) == (2, 2) and all(_CD[_bid(c)].rarity == "Common" for c in cards)
+r.grid_pick(cards[0])
+assert r.grid == cards[1:] and r.grid_picks == 1
+try:
+    r.grid_done()
+    raise RuntimeError("closed a grid short of its minimum")
+except AssertionError:
+    pass
+r.grid_pick(cards[1])
+assert r.grid is None and r.deck[-2:] == cards[:2]
+r = _ev("ROOM_FULL_OF_CHEESE", hp=40)
+r.choose_event(1)
+assert r.hp == 26 and "CHOSEN_CHEESE" in r.relics and r.relic_state.get("bone_tea") is None
+
+# The Future of Potions: one option per held potion (up to 3) for 3 upgraded cards of its rarity and a rolled type.
+com, unc, rare = _PP["COMMON"][0], _PP["UNCOMMON"][0], _PP["RARE"][0]
+types = {"COMMON": set(), "RARE": set()}
+for s in range(200):
+    r = _ev("THE_FUTURE_OF_POTIONS", s, potions=[com, None, rare])
+    o1, o2 = r.event_opts
+    assert (o1.trade_slot, o1.reward_rarity, o2.trade_slot, o2.reward_rarity) == (0, "COMMON", 2, "RARE")
+    assert o1.reward_cards == 3 and o1.reward_picks == 1 and o1.upgraded
+    types["COMMON"].add(o1.reward_type)
+    types["RARE"].add(o2.reward_type)
+assert types == {"COMMON": {"Attack", "Skill"}, "RARE": {"Attack", "Skill", "Power"}}, types
+r = _ev("THE_FUTURE_OF_POTIONS", potions=[com, None, rare])
+t = r.event_opts[1].reward_type
+r.choose_event(1)
+kind, cards = r.next_reward()
+assert r.potions == [com, None, None] and kind == "cards" and len(cards) == 3
+assert all(c.endswith("+") and _CD[_bid(c)].rarity == "Rare" and _CD[_bid(c)].type == t for c in cards), (t, cards)
+r = _ev("THE_FUTURE_OF_POTIONS", potions=[com, unc, rare, com, unc])
+assert [o.trade_slot for o in r.event_opts] == [0, 1, 2]
+
+# Dense Vegetation: 8 HP then [61, 99] gold, or a rest-site heal and a fight with 4 unstunned Wrigglers.
+assert {_ev("DENSE_VEGETATION", s).event_opts[0].gold for s in range(600)} == set(range(61, 100))
+r = _ev("DENSE_VEGETATION", hp=40, gold=0)
+g = r.event_opts[0].gold
+r.choose_event(0)
+assert (r.hp, r.gold) == (32, g)
+r = _ev("DENSE_VEGETATION", hp=40)
+assert r.rest_heal_amount() == 24 and r.event_opts[1].heal == 24 and r.event_opts[1].fight
+r.choose_event(1)
+assert r.hp == 64 and r.event is None and r.pending[-1] == ("fight", "DENSE_VEGETATION_EVENT")
+assert _roster("DENSE_VEGETATION_EVENT", random.Random(1)) == ["WRIGGLER:NASTY_BITE_MOVE", "WRIGGLER:WRIGGLE_MOVE"] * 2
+c = _SC(rng=random.Random(2))
+c.fight("DENSE_VEGETATION_EVENT", ["STRIKE_IRONCLAD"] * 10)
+assert [e.move for e in c.enemies] == ["NASTY_BITE_MOVE", "WRIGGLE_MOVE"] * 2, [e.move for e in c.enemies]
+
+# Review Focus 3: the 6 shared events play in Act 2, with Act 2's card odds and upgrade rolls; Tea Master is allowed there.
+SHARED = ("BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "TEA_MASTER", "THE_FUTURE_OF_POTIONS", "THIS_OR_THAT")
+assert set(SHARED) <= set(_HEA) and set(SHARED) <= set(_ME) and len(_ME) == 21 and _ME[:5] == (
+    "BYRDONIS_NEST", "JUNGLE_MAZE_ADVENTURE", "SLIPPERY_BRIDGE", "SUNKEN_STATUE", "THE_LEGENDS_WERE_TRUE")
+ups = {0: 0, 1: 0}
+for s in range(40):
+    for act in (0, 1):
+        r = _Run(random.Random(s))
+        if act:
+            r.next_act()
+        r.gold, r.potions = 200, [com, unc, rare]
+        assert _HEA["TEA_MASTER"](r) or not act
+        for name in SHARED:
+            r.start_event(name)
+            assert r.event == name
+        r.start_event("BRAIN_LEECH")
+        r.choose_event(0)
+        ups[act] += sum(c.endswith("+") for c in r.next_reward()[1][0])
+assert ups[0] == 0 and ups[1] > 0, ups
+print("act 1 events task 3 ok")

@@ -514,6 +514,8 @@ def encounter_roster(encounter: str, rng: random.Random) -> list[str]:
         return [small[0], rng.choice(["LEAF_SLIME_M", "TWIG_SLIME_M"]), small[1]]
     rosters = {
         "NIBBITS_WEAK": ["NIBBIT"],
+        # DenseVegetationEventEncounter: 4 Wrigglers, StartStunned false, so INIT_MOVE's slot openers.
+        "DENSE_VEGETATION_EVENT": ["WRIGGLER:" + m for m in WRIGGLER_SLOT_OPENERS],
         "SHRINKER_BEETLE_WEAK": ["SHRINKER_BEETLE"],
         "FUZZY_WURM_CRAWLER_WEAK": ["FUZZY_WURM_CRAWLER"],
         # NibbitsNormal.cs: front opens SLICE, back opens HISS (Nibbit's not-alone branch).

@@ -50,6 +50,7 @@ OBTAIN_DECK = {"PRECISE_SCISSORS": ("remove", 1), "EMPTY_CAGE": ("remove", 2), "
 OBTAIN_ENCHANT = {"GNARLED_HAMMER": ("SHARP", 3, 3, 0), "KIFUDA": ("ADROIT", 3, 3, 0), "PUNCH_DAGGER": ("MOMENTUM", 5, 1, 1),
                   "ROYAL_STAMP": ("ROYALLY_APPROVED", 1, 1, 1), "PAELS_GROWTH": ("CLONE", 4, 1, 1),
                   "ELECTRIC_SHRYMP": ("IMBUED", 1, 1, 1)}
+FUTURE_RARITY = {"COMMON": "COMMON", "TOKEN": "COMMON", "UNCOMMON": "UNCOMMON", "RARE": "RARE", "EVENT": "RARE"}  # GetCardRarity
 SELF_HELP = (("SHARP", "Attack"), ("NIMBLE", "Skill"), ("SWIFT", "Power"))  # SelfHelpBook: each enchantment and its card type
 TEA_COMBATS = {"BONE_TEA": 1, "EMBER_TEA": 5, "TEA_OF_DISCOURTESY": 1}  # Models.Relics/<Name>.cs _combatsLeft
 SHEARS_DAMAGE = 16  # PrecariousShears: Unpowered, after its 2 removals
@@ -125,18 +126,19 @@ def roll_upgrade(rng: random.Random, card: str, rarity: str, act: int) -> str:
 
 def offer(rng: random.Random, odds: RarityOdds, elite: bool = False, boss: bool = False,
           base: bool = False, act: int = 0, n: int = 3, rarity: str | None = None, colorless: str | None = None,
-          roll_up: bool = True) -> list[str]:
+          roll_up: bool = True, ctype: str | None = None) -> list[str]:
     """CardFactory.CreateForReward: n cards, no repeats, each upgraded with RollForUpgrade's chance. base: not an encounter
     reward, offset untouched. rarity: Uniform odds, every card of that rarity (Glass Eye, Hefty Tablet); roll_up False is
-    NoUpgradeRoll. A rolled rarity with no card left moves up (GetNextAllowedRarity), as colorless has no Commons."""
+    NoUpgradeRoll. A rolled rarity with no card left moves up (GetNextAllowedRarity), as colorless has no Commons.
+    ctype: only cards of that type (The Future of Potions)."""
     out: list[str] = []
     for _ in range(n):
         r = rarity or (odds.roll_base(rng) if base else odds.roll(rng, elite, boss))
         seen = {base_id(c) for c in out}  # the game blacklists by base card
-        pool = [c for c in card_pool(r, colorless) if c not in seen]
+        pool = [c for c in card_pool(r, colorless) if c not in seen and ctype in (None, CARDS[c].type)]
         while not pool:
             r = NEXT_RARITY[r]
-            pool = [c for c in card_pool(r, colorless) if c not in seen]
+            pool = [c for c in card_pool(r, colorless) if c not in seen and ctype in (None, CARDS[c].type)]
         card = rng.choice(pool)
         out.append(roll_upgrade(rng, card, r, act) if roll_up else card)
     return out
@@ -385,6 +387,11 @@ class Run:
         # card type or None), in order
         self.enchant_type: str | None = None  # the open enchant prompt's card type (Self Help Book)
         self.transform_to: str | None = None  # an open transform prompt's fixed result (Wood Carvings): Basic cards only
+        self.grid: list[str] | None = None  # an open card grid (Brain Leech, Room Full of Cheese): cards left to pick from
+        self.grid_picks = 0  # ... picks left
+        self.grid_min = 0  # ... picks still needed before it can be closed (grid_done)
+        self.tablet_page = 0  # Tablet of Truth: Deciphers done
+        self.tablet_cost = 0  # ... and the next one's max HP cost
         self._enchant_picks = 0
         self._transformed: list[int] = []  # deck indices a transform prompt has already changed
         self.ancient: str | None = "NEOW"  # the Ancient whose 3 options (ancient_opts) wait for choose_ancient
@@ -578,6 +585,9 @@ class Run:
                     return kind, what
             elif kind == "add":  # a card added after an event's prompt (Luminous Choir, Wellspring)
                 self.add_card(what)
+            elif kind == "grid":  # (cards, picks, min)
+                self.grid, self.grid_picks, self.grid_min = list(what[0]), what[1], what[2]
+                return kind, what
             elif kind != "potion":
                 return kind, what
             elif what in USABLE and "SOZU" not in self.relics:
@@ -684,9 +694,29 @@ class Run:
         elif event == "TEA_MASTER":
             opts = [o(available=gold >= 50, gold=-50, relic="BONE_TEA"), o(available=gold >= 150, gold=-150, relic="EMBER_TEA"),
                     o(relic="TEA_OF_DISCOURTESY")]
-        else:  # THIS_OR_THAT
+        elif event == "THIS_OR_THAT":
             opts = [o(hp_loss=6, gold=rng.randint(41, 68)), o(relic="BAG", card="CLUMSY")]
+        elif event == "TABLET_OF_TRUTH":
+            self.tablet_page, self.tablet_cost = 0, 3
+            opts = [self._decipher(), o(heal=20)]
+        elif event == "DENSE_VEGETATION":  # Rest's second page is one Fight option, so it's queued with the heal
+            opts = [o(hp_loss=8, gold=rng.randint(61, 99)), o(heal=self.rest_heal_amount(), fight=True)]
+        elif event == "BRAIN_LEECH":
+            opts = [o(reward_cards=5, reward_picks=1), o(hp_loss=5, reward_cards=3, reward_picks=1, colorless=True)]
+        elif event == "ROOM_FULL_OF_CHEESE":
+            opts = [o(reward_cards=8, reward_picks=2, reward_rarity="COMMON"), o(hp_loss=14, relic="CHOSEN_CHEESE")]
+        else:  # THE_FUTURE_OF_POTIONS: PotionToCardType, drawn for every held potion as the options are built
+            held = [(i, p) for i, p in enumerate(self.potions) if p]
+            rar = {i: FUTURE_RARITY[potion_rarity(p)] for i, p in held}
+            kinds = {i: rng.choice(["Attack", "Skill"] + ["Power"] * (rar[i] != "COMMON")) for i, p in held}
+            opts = [o(trade_slot=i, reward_cards=3, reward_picks=1, reward_rarity=rar[i], reward_type=kinds[i], upgraded=True)
+                    for i, _ in held[:3]]
         self.event_opts = opts
+
+    def _decipher(self) -> Option:
+        """Tablet of Truth's Decipher at the current page (ThatWillKillPlayerIf: max HP <= the cost)."""
+        return Option(max_hp=-self.tablet_cost, prompt="upgrade_all" if self.tablet_page == 4 else "random_upgrade", prompt_n=1,
+                      kills=self.max_hp <= self.tablet_cost)
 
     def _bridge_roll(self) -> None:
         """SlipperyBridge.GetNewRandomCard: skipped copies stay out unless nothing else is left."""
@@ -733,8 +763,45 @@ class Run:
                 self.lose_hp(opt.hp_loss)
                 # a uniform pick over both pools, unlike rolled drops
                 self.pending.append(("potion", self.rng.choice([p for pool in POTION_POOL.values() for p in pool])))
+        elif event == "TABLET_OF_TRUTH" and option == 0:
+            self._tablet_decipher()
+        elif event == "DENSE_VEGETATION" and option == 1:
+            self.rest_heal()  # PlayerCmd.MimicRestSiteHeal; the fight gives no rewards (run env)
+            self.pending.append(("fight", "DENSE_VEGETATION_EVENT"))
+        elif event == "THE_FUTURE_OF_POTIONS":  # PotionCmd.Discard, then a CardReward (uniform odds), upgraded once generated
+            self.potions[opt.trade_slot] = None
+            cards = self.offer(rarity=opt.reward_rarity, ctype=opt.reward_type, colorless=None)
+            self.pending.append(("cards", [upgrade(c) if c in UPGRADABLE else c for c in cards]))
         else:
             self._apply_option(event, opt)
+            if self.hp <= 0:
+                return
+            if event == "BRAIN_LEECH":  # ForNonCombatWithDefaultOdds: base odds; the grid isn't a CardReward, Rip's is
+                self.pending.append(("grid", (self.offer(reward=False, base=True, n=5), 1, 1)) if option == 0 else
+                                    ("cards", self.offer(base=True, colorless="only")))
+            elif event == "ROOM_FULL_OF_CHEESE" and option == 0:  # Commons, uniform odds; CardSelectorPrefs(prompt, 2): min 2
+                self.pending.append(("grid", (self.offer(reward=False, rarity="COMMON", n=8), 2, 2)))
+
+    def _tablet_decipher(self) -> None:
+        """TabletOfTruth.Decipher: lose max HP and upgrade one random upgradable card (all of them on the 5th); a cost >= max
+        HP kills. The event goes on with Decipher / Give Up until the 5th. ponytail: CreatureCmd.Kill is taken to skip
+        Lizard Tail (never easier)."""
+        cost = self.tablet_cost
+        if cost >= self.max_hp:
+            self.lose_max_hp(self.max_hp - 1)
+            self.hp, self.event = 0, None
+            return
+        self.lose_max_hp(cost)
+        ups = [i for i, c in enumerate(self.deck) if c in UPGRADABLE]
+        for i in ups if self.tablet_page == 4 else [self.rng.choice(ups)] if ups else []:
+            self.deck[i] = upgrade(self.deck[i])
+        self.tablet_page += 1
+        if self.tablet_page == 5:
+            self.event = None
+            return
+        self.event = "TABLET_OF_TRUTH"
+        self.tablet_cost = {1: 6, 2: 12, 3: 24, 4: self.max_hp - 1}[self.tablet_page]
+        self.event_opts = [self._decipher(), Option()]
 
     def _apply_option(self, event: str, opt: Option) -> None:
         """The newer events, in the order their sources run: damage (This or That's Plain; Whispering Hollow's Hug hurts
@@ -889,9 +956,7 @@ class Run:
         """Choose a rest site option. card: the base id to Smith."""
         assert option in self.rest_options(), (option, self.rest_options())
         if option == "HEAL":
-            self.heal(int(self.max_hp * REST_HEAL) + (15 if "REGAL_PILLOW" in self.relics else 0))
-            if "STONE_HUMIDIFIER" in self.relics:  # AfterRestSiteHeal
-                self.gain_max_hp(5)
+            self.rest_heal()
         elif option == "KINDLE":
             self.relic_state["kindle"] = self.relic_state.get("kindle", 0) + KINDLE
         elif option == "CLONE":  # CloneRestSiteOption: a copy (RunState.CloneCard, enchantment included) of every Clone card
@@ -903,6 +968,29 @@ class Run:
             self.relic_state["girya"] = self.relic_state.get("girya", 0) + 1
         else:  # DigRestSiteOption: PullNextRelicFromFront with a rolled rarity
             self.relic_from_bag("dig")
+
+    def rest_heal_amount(self) -> int:
+        """HealRestSiteOption.GetHealAmount."""
+        return int(self.max_hp * REST_HEAL) + (15 if "REGAL_PILLOW" in self.relics else 0)
+
+    def rest_heal(self) -> None:
+        """HealRestSiteOption.ExecuteRestSiteHeal (also Dense Vegetation's mimicked one)."""
+        self.heal(self.rest_heal_amount())
+        if "STONE_HUMIDIFIER" in self.relics:  # AfterRestSiteHeal, mimicked or not
+            self.gain_max_hp(5)
+
+    def grid_pick(self, card: str) -> None:
+        """Take one card of the open grid into the deck (CardPileCmd.Add); closes after the last pick."""
+        assert self.grid and card in self.grid and self.grid_picks > 0, (card, self.grid)
+        self.grid.remove(card)
+        self.add_card(card)
+        self.grid_picks, self.grid_min = self.grid_picks - 1, self.grid_min - 1
+        if not self.grid_picks or not self.grid:
+            self.grid = None
+
+    def grid_done(self) -> None:
+        assert self.grid is not None and self.grid_min <= 0, (self.grid, self.grid_min)
+        self.grid = None
 
     def remove(self, card: str) -> None:
         s = self.shop

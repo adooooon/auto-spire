@@ -8,11 +8,13 @@ from typing import NamedTuple
 
 from .cards import CARDS, ETERNAL, base_id, keywords
 
-# The 5 first-modeled events keep their slots; the Act 1 events plan appends the rest (its Task 3 adds the last five).
+# The 5 first-modeled events keep their slots; the Act 1 events plan appends the other 16. The 6 shared ones (Brain Leech
+# to This or That) play in Act 2 too.
 MODELED_EVENTS = ("BYRDONIS_NEST", "JUNGLE_MAZE_ADVENTURE", "SLIPPERY_BRIDGE", "SUNKEN_STATUE", "THE_LEGENDS_WERE_TRUE",
-                  "AROMA_OF_CHAOS", "LUMINOUS_CHOIR", "MORPHIC_GROVE", "SAPPHIRE_SEED", "UNREST_SITE", "WELLSPRING",
-                  "WHISPERING_HOLLOW", "WOOD_CARVINGS", "SELF_HELP_BOOK", "TEA_MASTER", "THIS_OR_THAT")
-EVENT_OPTIONS = 3  # Self Help Book, Tea Master and Wood Carvings offer three
+                  "AROMA_OF_CHAOS", "DENSE_VEGETATION", "LUMINOUS_CHOIR", "MORPHIC_GROVE", "SAPPHIRE_SEED", "TABLET_OF_TRUTH",
+                  "UNREST_SITE", "WELLSPRING", "WHISPERING_HOLLOW", "WOOD_CARVINGS",
+                  "BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "TEA_MASTER", "THE_FUTURE_OF_POTIONS", "THIS_OR_THAT")
+EVENT_OPTIONS = 3  # Self Help Book, Tea Master, Wood Carvings and The Future of Potions offer three
 
 
 class Option(NamedTuple):
