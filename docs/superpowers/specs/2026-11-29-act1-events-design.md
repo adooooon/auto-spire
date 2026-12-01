@@ -124,3 +124,18 @@ The builder reads each file for anything not shown here (upgrade values, hooks).
 - How the event fight plugs into `run_env`.
 - Mod changes, and the console commands used for live checks.
 - Any rule detail the table summarizes, read from the source.
+
+## Results
+
+Eval: `run.py --maps generated --runs 500 --n 16` with the grown, untrained g6 pair (`ppo_sts2_sim_events_g6` / `_run_g6`), log `.superpowers/events/eval500.log`. Exit 0, `stuck=0`.
+
+| | Act 1 | Act 2 | Act 2 boss won | Avg floor |
+|---|---|---|---|---|
+| g5 (enchantments, grown) | 91.2% | 38.4% | | |
+| g6 (Act 1 events, grown) | 89.2% | 40.4% | 202 / 369 (54.7%) | 13.8 |
+
+- **Deaths by room:** A2 Boss 167, A2 Monster 41, A2 Elite 36, A1 Boss 32, A1 Monster 11, A1 Elite 11. No run died in an event (Dense Vegetation's fight included).
+- **Act 1 sits exactly at the 89.2% floor**, recorded as expected before the retrain (the user's call): the grown model has never trained on the new options and takes the costly ones blindly.
+- **Costliest blind choices** (share of that event's decisions): Tablet of Truth's Decipher 66% of 121 (max HP lost on every page), Dense Vegetation's Rest-and-fight 96% of 47, Morphic Grove's "lose all gold" 89% of 45, Unrest Site's Rest (Poor Sleep) 88% of 8.
+- **The third option is never chosen** (EVENT_3 is a new action at logit 0, below the old options' logits); the retrain is what teaches it.
+- The retrain is the real test of this work.

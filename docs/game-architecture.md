@@ -606,21 +606,43 @@ Known shortcuts are marked `ponytail:` in `engine.py` and `act.py` (grep for the
 
 ## Events
 
-21 events can appear in Act 1: Overgrowth's 13 and 8 shared ones. The pool, each event's `IsAllowed` and the 5 modeled ids are in `agent/sim/events.py`; effects are in `Run` (`agent/sim/act.py`). The sim models these, and live play uses the run policy for them.
+21 events can appear in Act 1: Overgrowth's 13 and 8 shared ones. All 21 are modeled. The pool, each event's `IsAllowed` and `MODELED_EVENTS` are in `agent/sim/events.py`; each option's effect description (`Option`) is built in `Run.start_event` and applied by `Run.choose_event` (`agent/sim/act.py`). Live play asks the run policy for every one of them.
 
 - **Pool:** `ActModel.GenerateRooms` shuffles `AllEvents + AllSharedEvents`.
 - **Drawing:** `RoomSet.EnsureNextEventIsValid` skips events that are disallowed or already visited. If all are exhausted, they repeat.
 - **Row:** `RunManager` creates the room before adding it to the history, so row r means `TotalFloor == r` when `IsAllowed` runs.
-- **Unmodeled events** (16) stay in the pool as empty rooms, so the odds of meeting a modeled one stay right.
+- **What the run policy sees:** the event, and per option (up to 3) its HP, max HP and gold changes, heal, relic, the card it adds (or a transform's fixed result), the deck prompt it opens, a card reward or grid, potions gained or traded, and whether it starts a fight or kills. Locked options are masked.
+- **Order inside an option:** damage, gold, max HP, heal, relic, the deck prompt, then the card it adds (after the prompt, so a removal can't take it), then potion rewards.
 
-| Event | Option 0 | Option 1 |
+| Event | Allowed when | Options |
 |---|---|---|
-| Byrdonis Nest | +7 max HP | Egg: an Unplayable card |
-| Jungle Maze | 18 HP, then 150±15 gold | 50±15 gold |
-| Slippery Bridge (row > 6, deck not empty) | lose the card at risk | 3 HP, then 4, 5 ...: a new card is at risk |
-| Sunken Statue | Sword of Stone | 111±10 gold, then 7 HP |
-| The Legends Were True (deck not empty, HP >= 10) | Spoils Map: an Unplayable card | 8 HP for a potion, uniform over the pool |
+| Byrdonis Nest | always | +7 max HP / Egg: an Unplayable card |
+| Jungle Maze | always | 18 HP, then 150±15 gold / 50±15 gold |
+| Slippery Bridge | row > 6, deck not empty | lose the card at risk / 3 HP, then 4, 5 ...: a new card is at risk |
+| Sunken Statue | always | Sword of Stone / 111±10 gold, then 7 HP |
+| The Legends Were True | deck not empty, HP >= 10 | Spoils Map: an Unplayable card / 8 HP for a potion, uniform over the pool |
+| Aroma of Chaos | always | transform 1 / upgrade 1 |
+| Dense Vegetation | always | 8 HP, then 61-99 gold / a rest-site heal (Stone Humidifier too), then a fight with 4 Wrigglers (not stunned) and no rewards |
+| Luminous Choir | gold >= 149 | remove 2, then Spore Mind / pay 149 - (0-49) for a bag relic (locked if short) |
+| Morphic Grove | gold >= 100, 2+ transformable cards | lose all gold, transform 2 / +5 max HP |
+| Sapphire Seed | always | heal 9, upgrade 1 / Sown on 1 card |
+| Tablet of Truth | always | Decipher: lose 3 max HP and upgrade a random card, then 6, 12, 24, then max HP - 1, which upgrades every card; a cost >= max HP kills / Smash (first page): heal 20; Give Up ends it |
+| Unrest Site | HP <= 70% | heal to full, Poor Sleep / lose 8 max HP, a bag relic |
+| Wellspring | always | a potion, uniform over the Ironclad and shared pools / remove 1, then Guilty |
+| Whispering Hollow | gold >= 44 | pay 35±9 for 2 rolled potions / transform 1, 9 HP |
+| Wood Carvings | a removable Basic card | a Basic card becomes Peck / Slither on 1 card (locked if none can take it) / a Basic card becomes Toric Toughness |
+| Brain Leech | Acts 1-2 | pick 1 of 5 cards (base odds, must pick) / 5 HP, a colorless 3-card reward |
+| Room Full of Cheese | Acts 1-2 | pick 2 of 8 Commons (both required) / 14 HP, Chosen Cheese |
+| Self Help Book | always | Sharp 2 on an Attack / Nimble 2 on a Skill / Swift 2 on a Power; each locked without an eligible card, and with none only "leave" |
+| Tea Master | Acts 1-2, gold >= 150 | Bone Tea (50 gold) / Ember Tea (150 gold) / Tea of Discourtesy (free) |
+| The Future of Potions | 2+ potions | one per held potion (up to 3): discard it for 3 upgraded cards of its rarity (Common/Token: Common, Uncommon, Rare/Event: Rare) and a type rolled when the event opens (no Power for Common and Token potions) |
+| This or That | always | 6 HP, then 41-68 gold / a bag relic, then Clumsy |
 
+- **New relics:** Bone Tea upgrades the first hand of the next fight; Ember Tea gives +2 Strength at the start of each of the next 5 fights; Tea of Discourtesy shuffles 2 Dazed into the next fight's draw pile; Chosen Cheese gives +1 max HP after every fight. They are Event rarity and never in a relic bag.
+- **New cards:** Peck (1 energy, 2 damage x3, x4 upgraded), Toric Toughness (2 energy, 5 Block now and again after Block clears on each of the next 2 turns; 7 upgraded), Spore Mind (a 1-cost curse with Exhaust), Poor Sleep (an Unplayable curse with Retain).
+- **Grids:** Brain Leech's and Room Full of Cheese's card grids are the "grid" decision, picked one card at a time by id.
+- **Dense Vegetation's fight** gives no gold, potion or card reward, but Burning Blood and the after-combat relics still run. Dying in it ends the run in the event.
+- **Act 2:** the 6 shared events (Brain Leech, Room Full of Cheese, Self Help Book, Tea Master, The Future of Potions, This or That) play there too, with Act 2's card upgrade rolls.
 - **HP loss outside combat:** Tungsten Rod applies, Beating Remnant doesn't (combat only), and Lizard Tail saves the player at max(1, 50% of max HP).
 - **Gold:** `GainGold` truncates decimals. Jungle Maze deals its damage first, so dying there pays no gold.
 - **Sim shortcut:** the egg and the map act as a Wound in fights, which behaves the same and needs no new card id.
@@ -713,7 +735,7 @@ The sim runs on through the Hive, and its run ends at the Act 2 boss. Fights are
   - New `EncounterTag`s: Workers (Bowlbugs, Slumbering Beetle), Chomper, Exoskeletons.
 - **Monsters:** 26, listed in `HIVE_MONSTERS`.
 - **Thieving Hopper** steals only cards that are in the deck. A generated card has no `DeckVersion`, so it's never taken.
-- **Events:** 26 can appear (`HIVE_EVENT_ALLOWED` in `agent/sim/events.py`). Only Slippery Bridge is modeled, and the rest are empty rooms in the sim.
+- **Events:** 26 can appear (`HIVE_EVENT_ALLOWED` in `agent/sim/events.py`). The 7 shared with Act 1 (Slippery Bridge and the 6 above) are modeled; Act 2's own are empty rooms in the sim.
 - **Sim shortcut:** `IsAllowed` conditions that need state the sim lacks, such as Ranwid's relics or Fake Merchant, always count as true.
 
 ## Relics, Neow and Ancients

@@ -238,15 +238,15 @@ def honesty(rs: list[dict]) -> str:
 
 
 def event_report(rs: list[dict]) -> str:
-    """Does the policy's choice change with its situation? Option 1's rate, split at half HP and at 100 gold."""
+    """Does the policy's choice change with its situation? Each option's share (0/1/2), split at half HP and at 100 gold."""
     seen = [e for run in rs for e in run["events_seen"]]
     lines = [f"events: {len(seen) / max(len(rs), 1):.2f} per run, {100 * sum(e in MODELED_EVENTS for e in seen) / max(len(seen), 1):.0f}% modeled"]
     log = [c for run in rs for c in run["event_log"]]
-    rate = lambda cs: f"{100 * np.mean([c[1] for c in cs]):.0f}% of {len(cs)}" if cs else "n=0"
+    rate = lambda cs: "/".join(f"{100 * np.mean([c[1] == k for c in cs]):.0f}" for k in range(3)) + f"% of {len(cs)}" if cs else "n=0"
     for event in MODELED_EVENTS:
         cs = [c for c in log if c[0] == event]
         low, rich = [c for c in cs if c[2] * 2 < c[3]], [c for c in cs if c[4] >= 100]
-        lines.append(f"  {event}{' (per hold decision)' if event == 'SLIPPERY_BRIDGE' else ''}: option 1 {rate(cs)} | HP<50% {rate(low)} | HP>=50% {rate([c for c in cs if c[2] * 2 >= c[3]])}"
+        lines.append(f"  {event}{' (per hold decision)' if event == 'SLIPPERY_BRIDGE' else ''}: options {rate(cs)} | HP<50% {rate(low)} | HP>=50% {rate([c for c in cs if c[2] * 2 >= c[3]])}"
                      f" | gold>=100 {rate(rich)} | gold<100 {rate([c for c in cs if c[4] < 100])}")
     return "\n".join(lines)
 

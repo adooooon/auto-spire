@@ -6,7 +6,7 @@ Automating Slay the Spire 2. Read game state, send commands, play intelligently.
 
 **Credit:** the bridge mod comes from [vorpus/auto-spire](https://github.com/vorpus/auto-spire) (March 2026): the AutoSpire HTTP server with `/state`, `/act` and `/exec`, the build setup, and the [original bridge demo](https://www.youtube.com/watch?v=SXD6wWn3IX4). Everything from October 2026 onward, on the `rl-agent-sim` branch, is my work (Aden Hsu):
 
-- **A simulator of the game** (`agent/sim/`): fights, maps, rewards, shops, events, rest sites, potions, relics, card upgrades and colorless cards for the Ironclad in Acts 1 and 2. Every rule is ported from the decompiled C# source. The sim is checked step by step against the real game (`agent/sim/validate.py`, `agent/live_check.py`).
+- **A simulator of the game** (`agent/sim/`): fights, maps, rewards, shops, events (all 21 Act 1 events), rest sites, potions, relics, card upgrades and colorless cards for the Ironclad in Acts 1 and 2. Every rule is ported from the decompiled C# source. The sim is checked step by step against the real game (`agent/sim/validate.py`, `agent/live_check.py`).
 - **Gymnasium environments and MaskablePPO policies** (`agent/env.py`, `agent/run_env.py`, `agent/train.py`): a combat policy that plays cards and potions, and a run policy that picks paths, cards, shop purchases, events and rest-site actions. When the game grows (new cards, new actions), trained models grow into the bigger inputs without losing what they learned (`agent/grow.py`).
 - **Mod extensions so the policies play real runs** (`mod/AutoSpire/AutoSpireRun.cs`, `agent/live.py`): rewards, shops, events, rest sites and card choices, answered through the game's own selection hooks.
 
