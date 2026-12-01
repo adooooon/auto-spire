@@ -29,11 +29,11 @@ from sb3_contrib import MaskablePPO
 from env import BOSS_ENCOUNTERS, ELITE_ENCOUNTERS, NORMAL_ENCOUNTERS, WEAK_ENCOUNTERS, STS2CombatEnv
 from picker import RarityOdds, offer, pick, play_fight
 from run_env import (ANCIENT, CARD_INDEX, EVENT, PATH, PICK, POTION_SKIP, REMOVE, REST, SHOP_LEAVE, SHOP_REMOVE, SMITH, RandomCombat, take_fight_results,
-                     RunPolicyEnv, potion_take_action)
+                     RunPolicyEnv, event_action, potion_take_action)
 from choice_test import is_good, is_junk
-from sim.cards import CARDS, CHOICE_CARDS, UPGRADABLE, keywords, starter_deck
+from sim.cards import CARDS, CHOICE_CARDS, UPGRADABLE, base_id, keywords, starter_deck
 from sim.engine import SimClient
-from sim.events import EVENT_OPTIONS, MODELED_EVENTS
+from sim.events import MODELED_EVENTS
 from sim.map import COLS
 from sim.relics import RELICS, relic_rarity
 
@@ -105,6 +105,7 @@ class MapRunModeEnv(STS2CombatEnv):
         else:
             self.run_model = RandomCombat(np.random.default_rng())  # random legal run decisions
         self.driver = RunPolicyEnv()  # only its run logic is used; fights are this env's episodes
+        self.driver.defer_fights = True  # an event's fight is one of them too
         self.driver.done = True  # start a run on the first reset
 
     def _next_fight(self) -> str:
@@ -120,6 +121,9 @@ class MapRunModeEnv(STS2CombatEnv):
                     return encounter
             else:
                 d.step(action)
+                if d.event_fight:
+                    encounter, d.event_fight = d.event_fight, None
+                    return encounter
 
     def reset(self, *, seed=None, options=None):
         if seed is not None:
@@ -193,8 +197,10 @@ def baseline_action(env: RunPolicyEnv, rng: random.Random, n: int) -> int:
     if env.decision == "shop":  # only a removable Strike counts (Tezcatara's Ember makes them Eternal)
         removable = any(c == "STRIKE_IRONCLAD" and "Eternal" not in keywords(c) for c in env.run.deck)
         return SHOP_REMOVE if mask[SHOP_REMOVE] and removable else SHOP_LEAVE
-    if env.decision == "event":
-        return EVENT + rng.randrange(EVENT_OPTIONS)
+    if env.decision == "event":  # the first available option
+        return event_action(next(i for i, o in enumerate(env.run.event_opts) if o.available))
+    if env.decision == "grid":  # the first card
+        return REMOVE + CARD_INDEX[base_id(env.run.grid[0])]
     if env.decision == "potion":  # take it into a free slot, never replace
         return potion_take_action(env.run.potions.index(None)) if None in env.run.potions else POTION_SKIP
     if env.decision == "rest":

@@ -50,6 +50,8 @@ class LiveRun:
         self.deck_prompt = None  # (kind, picks left) of a relic's open deck prompt, and the base ids it offers
         self.deck_ids = []
         self.enchant_offer, self.enchant_min, self._enchant_picks = None, 0, 0  # an enchant prompt's (name, amount), min, picks made
+        self.grid, self.grid_picks, self.grid_min = None, 0, 0  # an event's card grid (Brain Leech, Room Full of Cheese)
+        self.tablet_page = self.tablet_cost = 0  # Tablet of Truth's page and next cost
 
     def sync(self, state: dict) -> None:
         p = state["player"]

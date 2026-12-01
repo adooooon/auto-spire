@@ -13,7 +13,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from env import CARD_IDS, NEW_CARDS, OLD_POTION_IDS, OLD_RELIC_IDS, STS2CombatEnv
+from env import CARD_IDS, OLD_CARD_IDS, OLD_RELIC_IDS, STS2CombatEnv
 from grow import insert_map
 from picker import play_fight
 from sim.act import ALL_BOSSES, SHOP_POTIONS, SHOP_RELICS, SHOP_COLORLESS, SHOP_SLOTS, Run
@@ -43,9 +43,9 @@ DRINK = SHOP_POTION + SHOP_POTIONS
 SHOP_RELIC = DRINK + POTION_SLOTS
 POTION_TAKE_2 = SHOP_RELIC + SHOP_RELICS
 DRINK_2 = POTION_TAKE_2 + MAX_POTION_SLOTS - POTION_SLOTS
-EVENT = DRINK_2 + MAX_POTION_SLOTS - POTION_SLOTS  # [event: option 0-1]
+EVENT = DRINK_2 + MAX_POTION_SLOTS - POTION_SLOTS  # [event: option 0-1]; the third option is EVENT_3, appended
 REST_OPTIONS = ("HEAL", "LIFT", "DIG")  # [rest: one per option], then [rest: Smith one per card id]
-REST = EVENT + EVENT_OPTIONS
+REST = EVENT + 2
 SMITH = REST + len(REST_OPTIONS)
 SHOP_COLORLESS_ACTION = SMITH + len(CARD_IDS)  # appended: [shop: buy colorless slot 0-1]
 # Appended for plan 2c (relics, Neow and Ancients); the "deck" decision reuses REMOVE + card id.
@@ -57,8 +57,13 @@ REST_KINDLE = PICK_4 + 1  # Pumpkin Candle
 POTION_TAKE_3 = REST_KINDLE + 1  # [potion: put in slot 5-9]
 DRINK_3 = POTION_TAKE_3 + POTION_CAP - MAX_POTION_SLOTS  # [path: drink an AnyTime potion in slot 5-9]
 REST_CLONE = DRINK_3 + POTION_CAP - MAX_POTION_SLOTS  # appended (enchantments): Pael's Growth's rest option
-ENCHANT_DONE = REST_CLONE + 1  # [deck: close an enchant prompt that allows fewer picks (Gnarled Hammer, Kifuda)]
-N_ACTIONS = ENCHANT_DONE + 1
+ENCHANT_DONE = REST_CLONE + 1  # [deck: close an enchant prompt that allows fewer picks (Gnarled Hammer, Kifuda); grid: stop picking]
+EVENT_3 = ENCHANT_DONE + 1  # appended (Act 1 events): an event's third option. A "grid" decision picks with REMOVE + card id.
+N_ACTIONS = EVENT_3 + 1
+
+
+def event_action(i: int) -> int:
+    return EVENT + i if i < 2 else EVENT_3
 
 
 def potion_take_action(slot: int) -> int:
@@ -98,8 +103,10 @@ SHOP_RELIC_FEATURES = len(RELIC_IDS) + 2  # relic one-hot (zero if unmodeled), p
 POTION_OBS = 1 + POTION_SLOTS * len(POTION_IDS) + len(POTION_IDS) + SHOP_POTIONS * SHOP_POTION_FEATURES
 # Appended after that: Potion Belt slots 3-4, relics held, the shop's relics.
 RELIC_OBS = (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS) + len(RELIC_IDS) + SHOP_RELICS * SHOP_RELIC_FEATURES
-# Appended after that: event-decision flag, which event, each option's HP loss / gold / max HP, Slippery Bridge's card.
-EVENT_OBS = 1 + len(MODELED_EVENTS) + EVENT_OPTIONS * 3 + len(CARD_IDS)
+# Appended after that: event-decision flag, which of the first 5 modeled events, the first 2 options' HP loss / gold / max HP,
+# Slippery Bridge's card. Filled for every event (the newer ones read 0 in the one-hot); Event2's block describes them fully.
+OLD_EVENTS = MODELED_EVENTS[:5]
+EVENT_OBS = 1 + len(OLD_EVENTS) + 2 * 3 + len(CARD_IDS)
 # Appended after the act: rest-decision flag, which of Heal/Smith/Lift/Dig it offers, the deck's upgraded copies per card id,
 # whether each offer / shop slot's card is upgraded.
 UPGRADE_OBS = 1 + 4 + len(CARD_IDS) + len(SHOP_SLOTS)
@@ -115,9 +122,17 @@ ANCIENT_OBS = 1 + len(ANCIENTS) + 3 * len(RELIC_IDS) + 1 + len(DECK_KINDS) + 1 +
 # Appended last (plan 2026-11-28-enchantments): the deck's copies per enchantment (0.5 each), enchant-prompt flag, its
 # enchantment (one-hot) and amount / 5, Clone rest option offered, each offered reward card's enchantment (one-hot per slot).
 ENCHANT_OBS = len(ENCHANTMENTS) + 1 + len(ENCHANTMENTS) + 1 + 1 + len(SHOP_SLOTS) * len(ENCHANTMENTS)
+# Appended last (plan 2026-11-29-act1-events): which event (all modeled ones), and per option slot what it does (Option); Tablet
+# of Truth's page / 5 and next cost / 80; the grid flag, its cards (count per id), picks left / 5 and picks still needed / 5.
+EVENT_RELIC_SLOTS = ("BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE", "BAG")
+EVENT_PROMPTS = ("upgrade", "transform", "remove", "enchant", "random_upgrade", "upgrade_all")
+REWARD_RARITIES, REWARD_TYPES = ("COMMON", "UNCOMMON", "RARE"), ("Attack", "Skill", "Power")
+OPTION_FEATURES = (1 + 4 + len(EVENT_RELIC_SLOTS) + len(CARD_IDS) + len(EVENT_PROMPTS) + 1 + len(ENCHANTMENTS) + 1 + 2
+                   + len(REWARD_RARITIES) + len(REWARD_TYPES) + 2 + 1 + POTION_CAP + 2)
+EVENT2_OBS = len(MODELED_EVENTS) + EVENT_OPTIONS * OPTION_FEATURES + 2 + 1 + len(CARD_IDS) + 2
 OBS_DIM = (len(HEAD_DECISIONS) + 5 + len(CARD_IDS) + len(ALL_BOSSES) + len(SHOP_SLOTS) * SLOT_FEATURES + 2
            + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + RELIC_OBS + EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS + ANCIENT_OBS
-           + ENCHANT_OBS)  # + 1: which act
+           + ENCHANT_OBS + EVENT2_OBS)  # + 1: which act
 FLOOR_REWARD, CLEAR_REWARD = 0.1, 1.0
 MAX_DECISIONS = 500  # a run is ~40 decisions; this only stops a broken env
 
@@ -170,6 +185,8 @@ class RunPolicyEnv(gym.Env):
         self.fight_env = STS2CombatEnv(client=SimClient(), heal=False, episodes_per_restart=10**9)
         self.fight_env._episode_count = 1  # never full_restart: HP is synced from the run
         self.run: Run | None = None
+        self.defer_fights = False  # run.py's run-mode combat env plays an event's fight as its own episode
+        self.event_fight: str | None = None  # ... the encounter it waits on
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -199,6 +216,7 @@ class RunPolicyEnv(gym.Env):
             self.decision = "event"
             if self.event_practice and self.run.rng.random() < 0.5:  # HP >= 10: The Legends Were True's IsAllowed
                 self.run.hp, self.run.gold = self.run.rng.randint(10, self.run.max_hp), self.run.rng.randint(0, 400)
+                self.run.start_event(self.run.event)  # the options follow the new HP and gold (prices, "all your gold", heals)
             return None
         self._advance()  # Treasure and Rest can queue rewards (Tiny Mailbox)
         return None
@@ -215,12 +233,23 @@ class RunPolicyEnv(gym.Env):
             self.decision = "potion"
         elif reward[0] == "deck":
             self.decision = "deck"
+        elif reward[0] == "grid":
+            self.decision = "grid"
+        elif reward[0] == "fight":  # an event's fight (Dense Vegetation): no rewards, then the rest of the queue
+            if self.defer_fights:
+                self.event_fight = reward[1]
+            else:
+                self.after_fight(self.play(reward[1]))
 
     def after_fight(self, won: bool) -> tuple[float, bool]:
         """Reward and done after a fight; on a win, the card offer becomes the next decision."""
         if not won:
             self.done = True
             return 0.0, True
+        if self.room == "Event":  # EnterCombatWithoutExitingEvent with no rewards: only the after-combat relics
+            self.run.win_event_fight()
+            self._advance()
+            return 0.0, False
         offered = self.run.win(self.room)
         reward = FLOOR_REWARD
         if self.room == "Boss":
@@ -274,6 +303,13 @@ class RunPolicyEnv(gym.Env):
             self.run.choose_ancient(a - ANCIENT)
             self.back = "path"
             self._advance()
+        elif self.decision == "grid":
+            if a == ENCHANT_DONE:
+                self.run.grid_done()
+            else:
+                self.run.grid_pick(next(c for c in self.run.grid if base_id(c) == CARD_IDS[a - REMOVE]))
+            if self.run.grid is None:
+                self._advance()
         elif self.decision == "deck" and a == ENCHANT_DONE:
             self.run.deck_done()
             self._advance()
@@ -310,11 +346,11 @@ class RunPolicyEnv(gym.Env):
                 self.run.rest(REST_OPTIONS[a - REST])
             self._advance()  # Dig's relic and Tiny Mailbox can queue rewards
         elif self.decision == "event":
-            self.run.choose_event(a - EVENT)
+            self.run.choose_event(2 if a == EVENT_3 else a - EVENT)
             if self.run.hp <= 0:
                 self.done = True
             elif not self.run.event:
-                self._advance()  # The Legends Were True can queue a potion
+                self._advance()  # prompts, grids, rewards and an event's fight queue here
         elif self.decision == "shop":
             if a == SHOP_LEAVE:
                 self.decision = self.back = "path"
@@ -383,7 +419,12 @@ class RunPolicyEnv(gym.Env):
                 m[REMOVE + CARD_INDEX[c]] = True
             m[ENCHANT_DONE] = run.deck_prompt[0] == "enchant" and run._enchant_picks >= run.enchant_min
         elif self.decision == "event":
-            m[EVENT:EVENT + EVENT_OPTIONS] = True
+            for i, o in enumerate(run.event_opts):
+                m[event_action(i)] = o.available
+        elif self.decision == "grid":
+            for c in run.grid:
+                m[REMOVE + CARD_INDEX[base_id(c)]] = True
+            m[ENCHANT_DONE] = run.grid_min <= 0
         elif self.decision == "rest":
             options = run.rest_options()
             for k, o in enumerate(REST_OPTIONS):
@@ -495,12 +536,13 @@ class RunPolicyEnv(gym.Env):
         event_obs = np.zeros(EVENT_OBS)
         if run.event:
             event_obs[0] = 1
-            event_obs[1 + MODELED_EVENTS.index(run.event)] = 1
-            k = 1 + len(MODELED_EVENTS)
-            for i, (hp, gold, max_hp) in enumerate(run.event_opts):
-                event_obs[k + 3 * i:k + 3 * i + 3] = hp / 80, gold / 100, max_hp / 80
+            if run.event in OLD_EVENTS:
+                event_obs[1 + OLD_EVENTS.index(run.event)] = 1
+            k = 1 + len(OLD_EVENTS)
+            for i, o in enumerate(run.event_opts[:2]):
+                event_obs[k + 3 * i:k + 3 * i + 3] = o.hp_loss / 80, o.gold / 100, o.max_hp / 80
             if run.event == "SLIPPERY_BRIDGE":
-                event_obs[k + 3 * EVENT_OPTIONS + CARD_INDEX[base_id(run.deck[run.bridge_card])]] = 1
+                event_obs[k + 3 * 2 + CARD_INDEX[base_id(run.deck[run.bridge_card])]] = 1
         rest = [float(self.decision == "rest")]
         rest += [float(self.decision == "rest" and o in run.rest_options()) for o in ("HEAL", "SMITH", "LIFT", "DIG")]
         upgraded = np.zeros(len(CARD_IDS))
@@ -510,17 +552,50 @@ class RunPolicyEnv(gym.Env):
         return np.concatenate([head, np.minimum(deck, 10), boss, slots.ravel(), removal, grid.ravel(),
                                potion_obs, belt, held, shop_r.ravel(), event_obs, [float(getattr(run, "act", 0))],
                                rest, np.minimum(upgraded, 10), slot_up, cless.ravel(), self._ancient_obs(),
-                               self._enchant_obs()]).astype(np.float32)
+                               self._enchant_obs(), self._event2_obs()]).clip(-1, 10).astype(np.float32)
+
+    def _event2_obs(self) -> np.ndarray:
+        """Which event, and what each option does (the Option fields); Tablet of Truth's page and cost; an open card grid."""
+        run, out = self.run, np.zeros(EVENT2_OBS)
+        if run.grid is not None:
+            g = EVENT2_OBS - 2 - len(CARD_IDS) - 1
+            out[g] = 1
+            for c in run.grid:
+                out[g + 1 + CARD_INDEX[base_id(c)]] += 1
+            out[-2:] = run.grid_picks / 5, max(run.grid_min, 0) / 5
+        if not run.event:
+            return out
+        out[MODELED_EVENTS.index(run.event)] = 1
+        for i, o in enumerate(run.event_opts):
+            f, k = [], len(MODELED_EVENTS) + i * OPTION_FEATURES
+            f += [float(o.available), o.hp_loss / 80, o.gold / 200, o.max_hp / 80, o.heal / 80]
+            f += [float(o.relic == r) for r in EVENT_RELIC_SLOTS]
+            card = np.zeros(len(CARD_IDS))
+            if o.card:
+                card[CARD_INDEX[base_id(o.card)]] = 1
+            f += list(card) + [float(o.prompt == p) for p in EVENT_PROMPTS] + [o.prompt_n / 5]
+            f += [float(o.enchant == e) for e in ENCHANTMENTS] + [o.enchant_amount / 5, o.reward_cards / 10, o.reward_picks / 5]
+            f += [float(o.reward_rarity == r) for r in REWARD_RARITIES] + [float(o.reward_type == t) for t in REWARD_TYPES]
+            f += [float(o.colorless), float(o.upgraded), o.potions / 3] + [float(o.trade_slot == j) for j in range(POTION_CAP)]
+            out[k:k + OPTION_FEATURES] = f + [float(o.fight), float(o.kills)]
+        if run.event == "TABLET_OF_TRUTH":
+            t = len(MODELED_EVENTS) + EVENT_OPTIONS * OPTION_FEATURES
+            out[t:t + 2] = run.tablet_page / 5, run.tablet_cost / 80
+        return out
 
 
 def run_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a g4 run policy (ppo_sts2_sim_r2c_run_final; f8832f8) keeps its inputs and actions.
-    The relic one-hots grew by name (held relics, the shop's relics, the three Ancient options); the enchantment block and
-    REST_CLONE / ENCHANT_DONE are appended. ponytail: only that layout (see env.combat_maps)."""
+    """(obs_map, act_map) for grow.py: where a g5 run policy (ppo_sts2_sim_ench_run_g5; rl-agent-sim 493e452) keeps its inputs and
+    actions. Card one-hots (the deck, offer and shop slots, Slippery Bridge's card, upgraded copies, the 4th card) and the remove /
+    Smith actions grew by card name, relic one-hots by relic name; the event block and EVENT_3 are appended.
+    ponytail: only that layout (see env.combat_maps)."""
     rel = (OLD_RELIC_IDS, RELIC_IDS)
-    lead = (len(HEAD_DECISIONS) + 5 + len(CARD_IDS) + len(ALL_BOSSES) + len(SHOP_SLOTS) * SLOT_FEATURES + 2
-            + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS))
-    mid = EVENT_OBS + 1 + UPGRADE_OBS + COLORLESS_OBS + 1 + len(ANCIENTS)  # after the shop's relics, up to the Ancient options
-    tail = 1 + len(DECK_KINDS) + 1 + len(CARD_IDS) + 1 + 2 + 1 + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS)
-    obs = insert_map([lead, rel] + [rel, 2] * SHOP_RELICS + [mid] + [rel] * 3 + [tail], [], [])
-    return obs, list(range(REST_CLONE))
+    obs = [len(HEAD_DECISIONS) + 5, "cards", len(ALL_BOSSES)] + ["cards", 2] * len(SHOP_SLOTS)
+    obs += [2 + LOOKAHEAD * COLS * CELL_FEATURES + POTION_OBS + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS), rel]
+    obs += [rel, 2] * SHOP_RELICS
+    obs += [1 + len(OLD_EVENTS) + 2 * 3, "cards", 1 + 5, "cards", len(SHOP_SLOTS)]  # the event block, the act, the rest flags
+    obs += ["cards", 3] * len(SHOP_COLORLESS)  # the shop's colorless slots: price, affordable, upgraded
+    obs += [1 + len(ANCIENTS)] + [rel] * 3 + [1 + len(DECK_KINDS) + 1, "cards",
+                                              1 + 2 + 1 + (POTION_CAP - MAX_POTION_SLOTS) * len(POTION_IDS) + ENCHANT_OBS]
+    act = [REMOVE, "cards", SMITH - REMOVE - len(CARD_IDS), "cards", EVENT_3 - SMITH - len(CARD_IDS)]
+    return insert_map(obs, OLD_CARD_IDS, CARD_IDS), insert_map(act, OLD_CARD_IDS, CARD_IDS)

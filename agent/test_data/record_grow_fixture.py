@@ -1,5 +1,5 @@
-"""Run with the pre-enchantment checkout (rl-agent-sim f8832f8) agent/ as cwd and on PYTHONPATH: records g4-layout states with the
-r2c pair for test_data/grow_fixture.pkl.gz (argv[1]: the output path)."""
+"""Run with the pre-events checkout (rl-agent-sim 493e452) agent/ as cwd and on PYTHONPATH: records g5-layout states with the
+g5 pair (the r2c retrain grown into the enchantments layout) for test_data/grow_fixture.pkl.gz (argv[1]: the output path)."""
 import copy, gzip, pickle, sys
 import numpy as np
 from sb3_contrib import MaskablePPO
@@ -25,12 +25,12 @@ while len(combat) < 40 or sum(bool(c.get('choice')) for c, _ in combat) < 5:
         done = done or trunc
 print("combat", len(combat), "prompts", sum(bool(c.get("choice")) for c, _ in combat), file=sys.stderr)
 
-# Run: the r2c run policy (stochastic) with the r2c combat model; every decision's obs and mask, plus a few full states.
-model = MaskablePPO.load("models/ppo_sts2_sim_r2c_run_final.zip", device="cpu")
-renv = RunPolicyEnv(combat_model="models/ppo_sts2_sim_r2c_b_final.zip")
+# Run: the g5 run policy (stochastic) with the g5 combat model; every decision's obs and mask, plus a few full states.
+model = MaskablePPO.load("models/ppo_sts2_sim_ench_run_g5.zip", device="cpu")
+renv = RunPolicyEnv(combat_model="models/ppo_sts2_sim_ench_g5.zip")
 obs_l, mask_l, states, seen = [], [], [], {}
 seed = 0
-while len(obs_l) < 200 or len(seen) < 6:
+while len(obs_l) < 200 or len(seen) < 8:  # all 8 decision kinds (path ... deck)
     obs, _ = renv.reset(seed=seed)
     seed += 1
     done = trunc = False

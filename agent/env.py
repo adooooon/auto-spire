@@ -154,26 +154,31 @@ def _asks(card: dict) -> bool:
     return b in CHOICE_CARDS + COLORLESS_PROMPT_CARDS or (b == "ARMAMENTS" and not up) or (b == "TRUE_GRIT" and up)
 
 
-# What a g4 model (the r2c pair: ppo_sts2_sim_r2c_b_final / _run_final; rl-agent-sim f8832f8) lacks. grow.py's maps place its
-# inputs and actions by name; the enchantment blocks were appended. (The g3 -> g4 maps are at f8832f8.)
-NEW_CARDS: set[str] = set()
+# What a g5 model (the enchantments pair: ppo_sts2_sim_ench_g5 / _run_g5; rl-agent-sim 493e452) lacks. grow.py's maps place its
+# inputs and actions by name (the Act 1 events' cards and relics); the run env's event block is appended. (The g4 -> g5 maps are
+# at 493e452.)
+NEW_CARDS = {"PECK", "POOR_SLEEP", "SPORE_MIND", "TORIC_TOUGHNESS"}
 NEW_POWERS: set[str] = set()
-NEW_RELICS = {"ELECTRIC_SHRYMP", "GNARLED_HAMMER", "KIFUDA", "MYSTIC_LIGHTER", "NUTRITIOUS_SOUP", "PAELS_CLAW", "PAELS_GROWTH",
-              "PUNCH_DAGGER", "ROYAL_STAMP", "WING_CHARM"}
+NEW_RELICS = {"BONE_TEA", "CHOSEN_CHEESE", "EMBER_TEA", "TEA_OF_DISCOURTESY"}
 NEW_POTIONS: set[str] = set()
+OLD_CARD_IDS = [c for c in CARD_IDS if c not in NEW_CARDS]
 OLD_RELIC_IDS = [r for r in RELIC_IDS if r not in NEW_RELICS]
 OLD_POTION_IDS = tuple(p for p in POTION_IDS if p not in NEW_POTIONS)
 
 
 def combat_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a g4 model keeps its inputs and actions. Only the held-relic one-hot grew
-    (by name); the enchantment block is appended, and no action was added.
+    """(obs_map, act_map) for grow.py: where a g5 model keeps its inputs and actions. Every card one-hot (hand slots, piles, the
+    generated options, a draw prompt's cards) and the discard / draw actions grew by card name, the held relics by relic name.
     ponytail: only that layout; an older model first grows into it with grow.py at its own commit."""
-    relics_at = (MAX_HAND * CARD_FEATURES + PLAYER_FEATURES + PILE_FEATURES + MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES
-                 + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS))  # relic_feats opens with Potion Belt slots 3-4
-    old_dim = OBS_DIM - ENCHANT_FEATURES - len(NEW_RELICS)
-    obs = insert_map([relics_at, (OLD_RELIC_IDS, RELIC_IDS), old_dim - relics_at - len(OLD_RELIC_IDS)], [], [])
-    return obs, list(range(N_ACTIONS))
+    rel = (OLD_RELIC_IDS, RELIC_IDS)
+    obs = insert_map(
+        [6, "cards"] * MAX_HAND + [PLAYER_FEATURES] + ["cards"] * 3
+        + [MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS), rel,
+           len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
+        + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS) + len(POTION_PROMPTS) + 1, "cards",
+                                           RELIC_2C_FEATURES + ENCHANT_FEATURES], OLD_CARD_IDS, CARD_IDS)
+    act = insert_map([CHOOSE_DISCARD, "cards", GENERATED_OPTIONS + 1, "cards", N_ACTIONS - CHOOSE_DONE], OLD_CARD_IDS, CARD_IDS)
+    return obs, act
 
 
 def random_deck(rng: np.random.Generator, prompt_practice: bool = False, extras: bool = True) -> list[str]:

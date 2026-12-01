@@ -889,6 +889,12 @@ class Run:
             self.pending.append(("potion", potion))
         return offered
 
+    def win_event_fight(self) -> None:
+        """A won event fight (Dense Vegetation: EnterCombatWithoutExitingEvent with no rewards): Burning Blood and the
+        after-combat relics (AfterCombatVictory / AfterCombatEnd still run); no gold, potion roll or card offer."""
+        self.heal(BLACK_BLOOD_HEAL if "TOUCH_OF_OROBAS" in self.relics else BURNING_BLOOD_HEAL)
+        self._after_combat("Event")
+
     def _after_combat(self, room: str) -> None:
         """AfterCombatEnd of the won fight: Pumpkin Candle's Kindle, Fishing Rod (Monster rooms), Lasting Candy's count and
         Pael's Tooth giving one stored card back, upgraded."""
