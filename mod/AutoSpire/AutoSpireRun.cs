@@ -70,7 +70,7 @@ internal sealed class AgentSelector : MegaCrit.Sts2.Core.TestSupport.ICardSelect
             Next = null;
             return Task.FromResult<IEnumerable<CardModel>>(new[] { next });
         }
-        var pending = new Pending(list, minSelect, maxSelect, new TaskCompletionSource<IEnumerable<CardModel>>(), RelicOnStack());
+        var pending = new Pending(list, minSelect, maxSelect, new TaskCompletionSource<IEnumerable<CardModel>>(), RelicOnStack() ?? EventInRoom());
         Current = pending;
         // A relic's prompt after an await has no relic on the stack: it falls back to live.py's first-option answer. Shop removals and
         // event grids land here too, so this line is only a hint.
@@ -89,6 +89,14 @@ internal sealed class AgentSelector : MegaCrit.Sts2.Core.TestSupport.ICardSelect
                 if (t != typeof(RelicModel) && typeof(RelicModel).IsAssignableFrom(t))
                     return System.Text.RegularExpressions.Regex.Replace(t.Name, "(?<!^)([A-Z])", "_$1").ToUpperInvariant();
         return null;
+    }
+
+    // Out of combat with no relic asking: the open event's own prompt (Aroma of Chaos' transform, Brain Leech's grid, ...), so
+    // live.py answers it through the option it chose, one card at a time like a relic's.
+    private static string? EventInRoom()
+    {
+        if (CombatManager.Instance.IsInProgress) return null;
+        return RunManager.Instance.DebugOnlyGetState()?.CurrentRoom is EventRoom { LocalMutableEvent: { IsFinished: false } ev } ? ev.Id.Entry : null;
     }
 
     // Never reached: CardReward only asks this when it has no selection screen, and the local player always does.
@@ -174,6 +182,9 @@ internal static class RunBridge
             finished = ev.IsFinished,
             atRisk = card == null ? null : card.Id.Entry + (card.IsUpgraded ? "+" : ""),
             vars = ev.DynamicVars.ToDictionary(kv => kv.Key, kv => kv.Value.BaseValue),
+            // The Future of Potions: each held potion's rolled card type (PotionToCardType), in Owner.Potions order.
+            cardTypes = (ev.GetType().GetField("_cardTypes", Private)?.GetValue(ev) as System.Collections.IDictionary)?
+                .Cast<System.Collections.DictionaryEntry>().Select(e => new { potion = ((PotionModel)e.Key).Id.Entry, type = e.Value!.ToString() }).ToList(),
             options = ev.CurrentOptions.Select(o => new
             {
                 key = o.TextKey,

@@ -653,7 +653,8 @@ ENEMY_PW = ("HardToKillPower", "ThornsPower", "ImbalancedPower", "BurrowedPower"
             "CrabRagePower", "BackAttackLeftPower", "BackAttackRightPower", "SandpitPower", "ShrinkPower", "DemisePower")
 HISTORY_FIELDS = ("tender_plays", "facing", "exhausted_this_turn", "hp_lost_this_turn", "attack_plays", "block_plays",
                   "hp_loss_events", "bonus_damage", "crimson_self", "inferno_self", "skill_plays", "inst", "combat_plays",
-                  "attacks_done", "skills_done", "powers_done", "cards_done", "attacks_last", "cards_last")  # the relic hooks' counters
+                  "attacks_done", "skills_done", "powers_done", "cards_done", "attacks_last", "cards_last",  # the relic hooks' counters
+                  "toric")  # Toric Toughness' pending Block (ToricToughnessPower's instances; /combat lacks their Block)
 
 
 @dataclass

@@ -998,7 +998,32 @@ live.shop = _shop({"cards": [{"cost": 50}] * 5 + [{"id": "FINESSE", "cost": 86},
 from run_env import SHOP_COLORLESS_ACTION
 assert live.shop.cards[5:] == ["FINESSE", "SPLASH"] and live.shop.prices[5:] == [86, 170]
 assert list(live_env.action_masks()[SHOP_COLORLESS_ACTION:SHOP_COLORLESS_ACTION + 2]) == [True, False]  # Splash: never bought
-assert _event_opts("JUNGLE_MAZE_ADVENTURE", {"SoloGold": 140, "JoinForcesGold": 55}) == [(18, 140, 0), (0, 55, 0)]
+# Live Options match the sim's (Run.start_event) from the mod's event details: rolled vars, locked / kills flags, card types.
+from sim.act import Run as _SimRun  # noqa: E402
+from sim.events import Option as _O  # noqa: E402
+_opts = lambda keys, locked=(), kills=(): [{"key": k, "locked": i in locked, "kills": i in kills, "proceed": False}  # noqa: E731
+                                           for i, k in enumerate(keys)]
+assert _event_opts("JUNGLE_MAZE_ADVENTURE", {"vars": {"SoloGold": 140, "JoinForcesGold": 55}, "options": _opts("ab")}, live) == [
+    _O(hp_loss=18, gold=140), _O(gold=55)]
+live.gold = 120
+sim = _SimRun(__import__("random").Random(3))
+sim.gold = 120
+sim.start_event("TEA_MASTER")
+assert _event_opts("TEA_MASTER", {"vars": {"BoneTeaCost": 50, "EmberTeaCost": 150}, "options": _opts("abc", locked=(1,))}, live) == sim.event_opts
+sim.start_event("MORPHIC_GROVE")
+assert _event_opts("MORPHIC_GROVE", {"vars": {"MaxHp": 5}, "options": _opts("ab")}, live) == sim.event_opts
+sim.start_event("WOOD_CARVINGS")
+assert _event_opts("WOOD_CARVINGS", {"vars": {}, "options": _opts("abc")}, live) == sim.event_opts
+page2 = _opts(["TABLET_OF_TRUTH.pages.DECIPHER_2.options.DECIPHER", "TABLET_OF_TRUTH.pages.DECIPHER.options.GIVE_UP"])
+assert _event_opts("TABLET_OF_TRUTH", {"vars": {"DecipherMaxHpLoss": 12, "SmashHPGain": 20}, "options": page2}, live) == [
+    _O(max_hp=-12, prompt="random_upgrade", prompt_n=1), _O()] and (live.tablet_page, live.tablet_cost) == (2, 12)
+first = _opts(["TABLET_OF_TRUTH.pages.INITIAL.options.DECIPHER_1", "TABLET_OF_TRUTH.pages.INITIAL.options.SMASH"], kills=(0,))
+assert _event_opts("TABLET_OF_TRUTH", {"vars": {"DecipherMaxHpLoss": 3, "SmashHPGain": 20}, "options": first}, live) == [
+    _O(max_hp=-3, prompt="random_upgrade", prompt_n=1, kills=True), _O(heal=20)] and live.tablet_page == 0
+live.potions = [None, "FIRE_POTION", None, "BLOCK_POTION"]
+fut = _event_opts("THE_FUTURE_OF_POTIONS", {"vars": {}, "options": _opts("ab"), "cardTypes": [
+    {"potion": "FIRE_POTION", "type": "Skill"}, {"potion": "BLOCK_POTION", "type": "Attack"}]}, live)
+assert [(x.trade_slot, x.reward_type, x.reward_rarity, x.upgraded) for x in fut] == [(1, "Skill", "COMMON", True), (3, "Attack", "COMMON", True)]
 opt = lambda key, **kw: {"key": key, "locked": False, "kills": False, **kw}
 assert _fallback_option([opt("A"), opt("B.LEAVE")]) == 1
 assert _fallback_option([opt("A", kills=True), opt("B")]) == 1

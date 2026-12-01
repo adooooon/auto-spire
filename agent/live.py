@@ -5,8 +5,8 @@ LiveRun fills the fields of sim.act.Run that RunPolicyEnv reads, so the policy s
 and mask as in training. Differences from the sim, all because the sim doesn't model them:
 - Neow and the Act 2 Ancient: the "ancient" decision when all three relics are ones the sim knows, else the first safe option.
 - A relic's deck prompt (Precise Scissors, Pomander, ...): the "deck" decision, one card at a time. Other grids: the first option.
-- Unmodeled events: the sim treats them as empty rooms. Here: leave if the event lets us, else the first safe option.
-- Prompts the sim doesn't have (an event's card grid): the first option.
+- Unmodeled events (Act 2's own): the sim treats them as empty rooms. Here: leave if the event lets us, else the first safe option.
+- A modeled event's prompt or card grid: the "deck" or "grid" decision, one card at a time (the mod tags it with the event).
 - A potion reward goes in the first open slot; if the policy names a full slot, that slot's potion is dropped first.
 - Smith names a base id; the first un-upgraded copy in the game's deck gets it.
 """
@@ -20,11 +20,11 @@ from sb3_contrib import MaskablePPO
 
 from client import AutoSpireClient
 from env import CARD_IDS, STS2CombatEnv, _encode, _ready
-from run_env import (ANCIENT, ANCIENTS, CARD_INDEX, DRINK, EVENT, PATH, PICK, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_SKIP, REMOVE, REST, REST_CLONE, REST_KINDLE, REST_OPTIONS, ENCHANT_DONE, SHOP, SHOP_COLORLESS_ACTION,
+from run_env import (ANCIENT, ANCIENTS, CARD_INDEX, DRINK, EVENT, EVENT_3, PATH, PICK, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_SKIP, REMOVE, REST, REST_CLONE, REST_KINDLE, REST_OPTIONS, ENCHANT_DONE, SHOP, SHOP_COLORLESS_ACTION,
                      SHOP_LEAVE, SHOP_POTION, SHOP_RELIC, SHOP_REMOVE, SMITH, RunPolicyEnv, drink_slot, potion_take_slot)
-from sim.act import OBTAIN_DECK, OBTAIN_ENCHANT, SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop
-from sim.cards import enchanted
-from sim.events import MODELED_EVENTS
+from sim.act import FUTURE_RARITY, OBTAIN_DECK, OBTAIN_ENCHANT, QUEST_CARD, SELF_HELP, SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop, potion_rarity
+from sim.cards import base_id, enchanted
+from sim.events import MODELED_EVENTS, Option
 from sim.map import Node
 from sim.potions import USABLE
 from sim.relics import INERT_RELICS, RELICS
@@ -112,17 +112,63 @@ def _shop(d: dict) -> Shop:
     return Shop(cards, prices, removal["cost"], removal["used"], relics, relic_prices, potions, potion_prices)
 
 
-def _event_opts(event: str, v: dict) -> list[tuple[int, int, int]]:
-    """The same numbers as Run.start_event, read from the event's own rolled variables."""
+def _event_opts(event: str, d: dict, run) -> list[Option]:
+    """The same Options as Run.start_event, read from the event's own rolled variables (d["vars"]), its locked and kills flags,
+    The Future of Potions' rolled card types (d["cardTypes"]) and the run (gold, potions)."""
+    v, o = d["vars"], Option
+    num = lambda k: int(v[k])  # noqa: E731
     if event == "BYRDONIS_NEST":
-        return [(0, 0, 7), (0, 0, 0)]
-    if event == "JUNGLE_MAZE_ADVENTURE":
-        return [(18, v["SoloGold"], 0), (0, v["JoinForcesGold"], 0)]
-    if event == "SLIPPERY_BRIDGE":
-        return [(0, 0, 0), (v["HpLoss"], 0, 0)]
-    if event == "SUNKEN_STATUE":
-        return [(0, 0, 0), (7, v["Gold"], 0)]
-    return [(0, 0, 0), (8, 0, 0)]  # THE_LEGENDS_WERE_TRUE
+        opts = [o(max_hp=7), o(card=QUEST_CARD)]
+    elif event == "JUNGLE_MAZE_ADVENTURE":
+        opts = [o(hp_loss=18, gold=v["SoloGold"]), o(gold=v["JoinForcesGold"])]
+    elif event == "SLIPPERY_BRIDGE":
+        opts = [o(), o(hp_loss=num("HpLoss"))]
+    elif event == "SUNKEN_STATUE":
+        opts = [o(relic="SWORD_OF_STONE"), o(hp_loss=7, gold=v["Gold"])]
+    elif event == "THE_LEGENDS_WERE_TRUE":
+        opts = [o(card=QUEST_CARD), o(hp_loss=8, potions=1)]
+    elif event == "AROMA_OF_CHAOS":
+        opts = [o(prompt="transform", prompt_n=1), o(prompt="upgrade", prompt_n=1)]
+    elif event == "DENSE_VEGETATION":
+        opts = [o(hp_loss=num("HpLoss"), gold=num("Gold")), o(heal=num("Heal"), fight=True)]
+    elif event == "LUMINOUS_CHOIR":
+        opts = [o(prompt="remove", prompt_n=2, card="SPORE_MIND"), o(gold=-num("Gold"), relic="BAG")]
+    elif event == "MORPHIC_GROVE":
+        opts = [o(gold=-run.gold, prompt="transform", prompt_n=2), o(max_hp=num("MaxHp"))]
+    elif event == "SAPPHIRE_SEED":
+        opts = [o(heal=num("Heal"), prompt="upgrade", prompt_n=1), o(prompt="enchant", prompt_n=1, enchant="SOWN", enchant_amount=1)]
+    elif event == "TABLET_OF_TRUTH":  # page n's Decipher key ends DECIPHER (pages.DECIPHER_n); the first page's is DECIPHER_1
+        key = d["options"][0]["key"]
+        run.tablet_page = int(key.split(".pages.DECIPHER_")[1].split(".")[0]) if ".pages.DECIPHER_" in key else 0
+        run.tablet_cost = num("DecipherMaxHpLoss")
+        decipher = o(max_hp=-run.tablet_cost, prompt="upgrade_all" if run.tablet_page == 4 else "random_upgrade", prompt_n=1,
+                     kills=bool(d["options"][0]["kills"]))
+        opts = [decipher, o(heal=num("SmashHPGain")) if run.tablet_page == 0 else o()]
+    elif event == "UNREST_SITE":
+        opts = [o(heal=num("Heal"), card="POOR_SLEEP"), o(max_hp=-num("MaxHpLoss"), relic="BAG")]
+    elif event == "WELLSPRING":
+        opts = [o(potions=1), o(prompt="remove", prompt_n=1, card="GUILTY")]
+    elif event == "WHISPERING_HOLLOW":
+        opts = [o(gold=-num("Gold"), potions=2), o(hp_loss=num("HpLoss"), prompt="transform", prompt_n=1)]
+    elif event == "WOOD_CARVINGS":
+        opts = [o(prompt="transform", prompt_n=1, card="PECK"), o(prompt="enchant", prompt_n=1, enchant="SLITHER", enchant_amount=1),
+                o(prompt="transform", prompt_n=1, card="TORIC_TOUGHNESS")]
+    elif event == "BRAIN_LEECH":
+        opts = [o(reward_cards=num("FromCardChoiceCount"), reward_picks=1),
+                o(hp_loss=num("RipHpLoss"), reward_cards=3, reward_picks=1, colorless=True)]
+    elif event == "ROOM_FULL_OF_CHEESE":
+        opts = [o(reward_cards=8, reward_picks=2, reward_rarity="COMMON"), o(hp_loss=num("Damage"), relic="CHOSEN_CHEESE")]
+    elif event == "SELF_HELP_BOOK":
+        opts = [o()] if len(d["options"]) == 1 else [o(prompt="enchant", prompt_n=1, enchant=name, enchant_amount=2) for name, _ in SELF_HELP]
+    elif event == "TEA_MASTER":
+        opts = [o(gold=-num("BoneTeaCost"), relic="BONE_TEA"), o(gold=-num("EmberTeaCost"), relic="EMBER_TEA"), o(relic="TEA_OF_DISCOURTESY")]
+    elif event == "THE_FUTURE_OF_POTIONS":  # options follow the held potions in slot order
+        slots = [i for i, p in enumerate(run.potions) if p]
+        opts = [o(trade_slot=slots[i], reward_cards=3, reward_picks=1, reward_rarity=FUTURE_RARITY[potion_rarity(t["potion"])],
+                  reward_type=t["type"], upgraded=True) for i, t in enumerate((d.get("cardTypes") or [])[:3])]
+    else:  # THIS_OR_THAT
+        opts = [o(hp_loss=num("HpLoss"), gold=num("Gold")), o(relic="BAG", card="CLUMSY")]
+    return [x._replace(available=not d["options"][i]["locked"]) for i, x in enumerate(opts)]
 
 
 def _fallback_option(options: list[dict]) -> int:
@@ -146,6 +192,7 @@ class LiveGame:
         self.floor = None
         self.pending_pick = self.pending_remove = None
         self.last_room = None
+        self.event_choice: tuple[str, Option] | None = None  # the modeled event option just chosen, for its prompt or grid
 
     # --- talking to the game ------------------------------------------------------------------------
 
@@ -277,14 +324,22 @@ class LiveGame:
             self.act(f"option {next((i for i, o in enumerate(options) if o['proceed']), 0)}")
         elif self.do_ancient(d):
             pass
-        elif d["id"] in MODELED_EVENTS and len(options) == 2:
-            self.run.event, self.run.event_opts = d["id"], _event_opts(d["id"], d["vars"])
+        elif d["id"] in MODELED_EVENTS and len(options) == 1:  # one way on: Dense Vegetation's Fight, Self Help Book's leave
+            print(f"  event {d['id']}: {options[0]['key'].rsplit('.', 1)[-1]}")
+            self.act("option 0")
+        elif d["id"] in MODELED_EVENTS:
+            opts = _event_opts(d["id"], d, self.run)
+            self.run.event, self.run.event_opts = d["id"], opts
             self.run.bridge_card = None
             if d.get("atRisk") in self.run.deck:
                 self.run.bridge_card = self.run.deck.index(d["atRisk"])
             elif d["id"] == "SLIPPERY_BRIDGE":  # the policy reads run.deck[bridge_card]; an unmodeled card can't show
                 self.run.event = None
-            a = self.ask("event") - EVENT if self.run.event else _fallback_option(options)
+            if len(opts) != len(options):  # the mod didn't send what the options need (The Future of Potions' types)
+                self.run.event = None
+            a = self.ask("event") if self.run.event else None
+            a = _fallback_option(options) if a is None else 2 if a == EVENT_3 else a - EVENT
+            self.event_choice = (d["id"], opts[a]) if self.run.event else None  # its prompt or grid comes next
             self.run.event = None
             print(f"  event {d['id']}: {options[a]['key'].rsplit('.', 1)[-1]}")
             self.act(f"option {a}")
@@ -335,8 +390,35 @@ class LiveGame:
         i = next(i for i, c in enumerate(deck) if c["id"] == CARD_IDS[a - SMITH] and not c["upgraded"])
         self.act(f"rest SMITH {i}")
 
+    def do_event_choice(self, choice: dict) -> None:
+        """The chosen event option's own prompt: a card grid through the "grid" decision, a deck prompt through "deck"."""
+        _, opt = self.event_choice
+        options, up = choice["options"], choice.get("upgraded") or [False] * len(choice["options"])
+        left = choice.get("left") or 1
+        if opt.reward_cards:  # Brain Leech's Share Knowledge, Room Full of Cheese's Gorge
+            cards = [c + "+" if u else c for c, u in zip(options, up)]
+            self.run.grid, self.run.grid_picks, self.run.grid_min = [c for c in cards if base_id(c) in CARD_INDEX], left, left
+            a = self.ask("grid") if self.run.grid else None
+            self.run.grid = None
+            i = 0 if a is None else next(i for i, c in enumerate(options) if c == CARD_IDS[a - REMOVE])
+            print(f"  {choice['source']} (grid): {options[i]}")
+            self.act(f"choose_deck {i}")
+            return
+        base = list(dict.fromkeys(o for o in options if o in CARD_INDEX))
+        if opt.prompt == "enchant":
+            self.run.enchant_offer, self.run.enchant_min, self.run._enchant_picks = (opt.enchant, opt.enchant_amount), 1, opt.prompt_n - left
+        self.run.deck_prompt, self.run.deck_ids = (opt.prompt, left), base
+        a = self.ask("deck") if base else None
+        self.run.deck_prompt, self.run.deck_ids, self.run.enchant_offer = None, [], None
+        i = 0 if a is None else _removal_index(options, up, CARD_IDS[a - REMOVE])
+        print(f"  {choice['source']} ({opt.prompt}): {options[i]}")
+        self.act(f"choose_deck {i}")
+
     def do_choice(self, choice: dict) -> None:
         options = choice["options"]
+        if choice["kind"] == "deck" and self.event_choice and choice.get("source") == self.event_choice[0]:
+            self.do_event_choice(choice)
+            return
         ench = OBTAIN_ENCHANT.get(choice.get("source")) if choice["kind"] == "deck" else None
         kind = "enchant" if ench else OBTAIN_DECK.get(choice.get("source"), (None,))[0] if choice["kind"] == "deck" else None
         base = [o for o in options if o in CARD_INDEX]
@@ -376,6 +458,7 @@ class LiveGame:
             time.sleep(0.25)
 
     def do_map(self) -> None:
+        self.event_choice = None
         if self.run.at_start:  # no choice to make: a new act opens on its Ancient
             print(f"act {self.client.state()['actIndex'] + 1}: entering the Ancient ({self.run.hp}/{self.run.max_hp} HP)")
             self.act(f"map {self.run.node.col} {self.run.node.row}")

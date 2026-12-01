@@ -17,10 +17,11 @@ import numpy as np
 from env import (CARD_IDS, CHOOSE_DISCARD, CHOOSE_DONE, CHOOSE_DRAW, CHOOSE_GENERATED, CHOOSE_HAND, CHOOSE_SKIP, END_TURN, MAX_ENEMIES,
                  MAX_HAND, POTION_ACTION, STS2CombatEnv, _ready, potion_action)
 from live import LiveGame, _cid, _event_opts
+from sim.events import Option
 from run_env import (ANCIENT, CARD_INDEX, REST_CLONE, OBS_DIM as RUN_OBS_DIM, PICK, PICK_REROLL, REMOVE, REST, REST_KINDLE, REST_OPTIONS,
                      SHOP_COLORLESS_ACTION, SMITH, POTION_SKIP, drink_action, potion_take_action)
-from sim.act import COLORLESS_PRICE, OBTAIN_DECK, OBTAIN_ENCHANT, SHOP_COLORLESS, SHOP_SLOTS, Run
-from sim.cards import starter_deck, CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, UPGRADABLE, enchantment
+from sim.act import COLORLESS_PRICE, OBTAIN_DECK, OBTAIN_ENCHANT, QUEST_CARD, SHOP_COLORLESS, SHOP_SLOTS, Run
+from sim.cards import starter_deck, CARDS, COLORLESS_RARES, COLORLESS_UNCOMMONS, UPGRADABLE, base_id, enchantment
 from sim.engine import SimClient
 from sim.potions import USABLE
 from sim.relics import ANCIENTS, DARV_SETS, INERT_RELICS, NEOW_CURSE, NEOW_PAIRS, NEOW_PARTNER, NEOW_POSITIVE, RELICS
@@ -217,6 +218,8 @@ class Check:
                 g.do_rewards(s["rewards"])
             elif s["screen"] == "choice":
                 g.do_choice(s["choice"])
+            elif s["screen"] == "combat":  # an event's fight (Dense Vegetation)
+                g.play_fight()
             elif s["screen"] == "cardReward" and s.get("details"):  # Glass Eye's offers: take the first modeled card
                 model, g.run_model = g.run_model, Fixed(first_pick)
                 try:
@@ -227,30 +230,138 @@ class Check:
                 time.sleep(0.2)
         raise AssertionError(f"never got back to the map from {s['screen']}")
 
-    def event_option(self, event: str, option: int, expect) -> None:
+    def event_option(self, event: str, option: int, expect=None, setup=None, tag: str = "") -> None:
+        """Choose `option` live and answer what it leaves (prompt, grid, rewards, fight) through live.py, as a run would. The
+        HP, max HP, gold, relic and deck changes must be what _event_opts' Option says (a bag relic can move HP and gold, a
+        fight moves HP: those are left out)."""
         def check():
             self.do("heal 999")
             if event == "SLIPPERY_BRIDGE":
                 self.do("card INFLAME Deck")
+            if setup:
+                setup()
             s = self.open_event(event)
             d, before = s["details"], s["player"]
-            hp_loss, gold, max_hp = _event_opts(event, d["vars"])[option]
+            g = self.game
+            g.run.sync(s)
+            opt = _event_opts(event, d, g.run)[option]
+            assert opt.available, (event, option, d["options"])
+            g.event_choice = (event, opt)
             self.do(f"option {option}", settle=0.5)
-            s = self.wait(lambda s: (s["player"]["hp"], s["player"]["gold"], len(s["player"]["deck"]), len(s["player"]["relics"]))
-                          != (before["hp"], before["gold"], len(before["deck"]), len(before["relics"])), "the option to take effect")
+            if event == "SLIPPERY_BRIDGE" and option == 1:  # hold on again costs 1 more, then let the card go
+                s = self.wait(lambda s: s["player"]["hp"] != before["hp"], "the option to take effect")
+                assert before["hp"] - s["player"]["hp"] == opt.hp_loss and s["details"]["vars"]["HpLoss"] == opt.hp_loss + 1, s["details"]
+                self.do("option 0", settle=0.5)
+            self.leave_event()
             time.sleep(1.0)
             s = self.client.state()
             p = s["player"]
-            assert p["hp"] - before["hp"] == max_hp - hp_loss, ("hp", before["hp"], p["hp"], hp_loss, max_hp)
-            assert p["maxHp"] - before["maxHp"] == max_hp, ("maxHp", before["maxHp"], p["maxHp"])
-            assert p["gold"] - before["gold"] == int(gold), ("gold", before["gold"], p["gold"], gold)
+            deck0, deck1 = [_cid(c) for c in before["deck"]], [_cid(c) for c in p["deck"]]
+            if not opt.fight and opt.relic != "BAG" and event != "SLIPPERY_BRIDGE":
+                max_hp = before["maxHp"] + opt.max_hp
+                assert p["maxHp"] == max_hp, ("maxHp", before["maxHp"], p["maxHp"], opt)
+                assert p["hp"] == min(max_hp, before["hp"] - opt.hp_loss + opt.heal + max(opt.max_hp, 0)), ("hp", before["hp"], p["hp"], opt)
+            if opt.relic != "BAG":
+                assert p["gold"] - before["gold"] == int(opt.gold), ("gold", before["gold"], p["gold"], opt)
+            held = {r["id"] for r in p["relics"]}
+            if opt.relic == "BAG":
+                assert len(held) == len(before["relics"]) + 1, (before["relics"], held)
+            elif opt.relic:
+                assert opt.relic in held, (opt.relic, held)
+            if opt.card and opt.card != QUEST_CARD:  # an added card or curse, or a transform's fixed result
+                assert Counter(map(base_id, deck1))[opt.card] == Counter(map(base_id, deck0))[opt.card] + 1, (opt.card, deck1)
+            size = len(deck0) + (opt.card is not None and opt.prompt != "transform" and opt.card != QUEST_CARD)
+            if opt.prompt == "remove":
+                assert len(deck1) == size - opt.prompt_n, (len(deck0), len(deck1), opt)
+            elif opt.prompt == "transform":
+                assert len(deck1) == size and deck1 != deck0, (deck0, deck1)
+            elif opt.prompt == "upgrade":
+                assert sum(c["upgraded"] for c in p["deck"]) == sum(c["upgraded"] for c in before["deck"]) + 1, p["deck"]
+            elif opt.prompt == "enchant":
+                assert sum(bool(c.get("enchantment")) for c in p["deck"]) == sum(bool(c.get("enchantment")) for c in before["deck"]) + 1
+            elif opt.reward_cards and not opt.colorless and opt.trade_slot is None:  # a grid
+                assert len(deck1) == size + opt.reward_picks, (len(deck0), len(deck1), opt)
+            if opt.trade_slot is not None:
+                assert s["potionSlots"][opt.trade_slot] is None, s["potionSlots"]
             if expect:
                 expect(before, p, d, s)
-            if event == "SLIPPERY_BRIDGE" and option == 1:  # hold on again costs 1 more, then let the card go
-                assert s["details"]["vars"]["HpLoss"] == hp_loss + 1, s["details"]["vars"]
-                self.do("option 0", settle=0.5)
+        self.run(f"event {event} option {option}{tag}", check)
+
+    def give(self, *cmds: str):
+        """A setup for event_option: console commands run before the event opens."""
+        def setup():
+            if any(c.startswith("potion ") for c in cmds):
+                self.clear_potions()
+            for c in cmds:
+                self.do(c, settle=0.5)
+        return setup
+
+    def tablet(self) -> None:
+        """Tablet of Truth through 2 Deciphers (3, then 6 max HP, one random upgrade each), then Give Up at the third page."""
+        self.strip()
+        self.do("heal 999")
+        s = self.open_event("TABLET_OF_TRUTH")
+        g = self.game
+        for k, cost in enumerate((3, 6, 12)):
+            g.run.sync(s)
+            d, p = s["details"], s["player"]
+            opts = _event_opts("TABLET_OF_TRUTH", d, g.run)
+            assert (g.run.tablet_page, -opts[0].max_hp) == ((0, 1, 2)[k], cost) and len(opts) == 2, (g.run.tablet_page, opts)
+            if k == 2:
+                assert opts[1] == Option(), opts
+                self.do("option 1", settle=0.5)  # Give Up
+                break
+            ups = sum(c["upgraded"] for c in p["deck"])
+            self.do("option 0", settle=0.5)
+            s = self.wait(lambda s: s["player"]["maxHp"] == p["maxHp"] - cost and s.get("details") and s["details"]["options"]
+                          and s["details"]["options"][0]["key"] != d["options"][0]["key"], f"Decipher {k + 1}")
+            assert sum(c["upgraded"] for c in s["player"]["deck"]) == ups + 1, s["player"]["deck"]
+        self.leave_event()
+
+    def event_relics(self) -> None:
+        """Bone Tea upgrades the first hand, Ember Tea gives 2 Strength, Tea of Discourtesy shuffles 2 Dazed in (first fight only);
+        Chosen Cheese gives 1 max HP after each fight."""
+        self.strip()
+        relics = ("BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE")
+        for r in relics:
+            self.do(f"relic {r}", settle=0.5)
+        self.staged += list(relics)
+        m0 = self.client.state()["player"]["maxHp"]
+        for k in range(2):
+            self.do("fight NIBBITS_WEAK", settle=0.5)
+            p = self.client.wait_for(_ready, timeout=30.0)["player"]
+            hand = [c for c in p["hand"] if c["id"] in UPGRADABLE]
+            assert all(c["upgraded"] for c in hand) == (k == 0) or not hand, (k, p["hand"])
+            assert power(p, "StrengthPower") == 2, p["powers"]
+            assert (pile(p, "hand") + pile(p, "drawPile")).count("DAZED") == (2 if k == 0 else 0), (k, pile(p, "drawPile"))
+            self.finish_fight()
+            self.leave_rewards()
+            assert self.client.state()["player"]["maxHp"] == m0 + k + 1, (m0, k)
+
+    def event_cards(self) -> None:
+        """Peck, Toric Toughness (its Block again next turn) and Spore Mind, played live and in the sim from the same state."""
+        for card in ("PECK", "TORIC_TOUGHNESS", "SPORE_MIND"):
+            env, combat, a = self.fight_with(card)
+            env, senv = self.mirror(combat, [a, END_TURN])
+            lp, sp = env._combat["player"], senv._combat["player"]
+            assert (lp["hp"], lp["block"]) == (sp["hp"], sp["block"]), (card, lp["block"], sp["block"])
+            assert [e["hp"] for e in env._combat["enemies"]] == [e["hp"] for e in senv._combat["enemies"]], card
+            self.same_piles(env, senv)
+            self.finish_fight()
+
+    def act2_events(self) -> None:
+        """The 6 shared events also play in Act 2: the same checks after `act 2` (its Ancient answered first)."""
+        def to_act2():
+            self.do("act 2", settle=3.0)
             self.leave_event()
-        self.run(f"event {event} option {option}", check)
+            assert self.client.state()["actIndex"] == 1
+        if not self.run("to Act 2", to_act2):
+            return
+        for event, option, setup in (("BRAIN_LEECH", 0, None), ("BRAIN_LEECH", 1, None), ("ROOM_FULL_OF_CHEESE", 0, None),
+                                     ("ROOM_FULL_OF_CHEESE", 1, None), ("SELF_HELP_BOOK", 1, None),
+                                     ("TEA_MASTER", 0, self.give("gold 200")), ("THE_FUTURE_OF_POTIONS", 0, self.give("potion FIRE_POTION", "potion BLOCK_POTION")),
+                                     ("THIS_OR_THAT", 0, None), ("THIS_OR_THAT", 1, None)):
+            self.event_option(event, option, None, setup, tag=" (Act 2)")
 
     @staticmethod
     def gained(card: str):
@@ -1106,6 +1217,24 @@ class Check:
         self.event_option("SUNKEN_STATUE", 1, None)
         self.event_option("THE_LEGENDS_WERE_TRUE", 0, self.gained("SPOILS_MAP"))
         self.event_option("THE_LEGENDS_WERE_TRUE", 1, None)
+        # The Act 1 events plan: every option of the 16 newer events, Tablet of Truth's pages, the event relics and cards.
+        rich, potions = self.give("gold 200"), self.give("potion FIRE_POTION", "potion BLOCK_POTION")
+        for event, option, setup in (
+                ("AROMA_OF_CHAOS", 0, None), ("AROMA_OF_CHAOS", 1, None), ("DENSE_VEGETATION", 0, None), ("DENSE_VEGETATION", 1, None),
+                ("LUMINOUS_CHOIR", 0, None), ("LUMINOUS_CHOIR", 1, rich), ("MORPHIC_GROVE", 0, rich), ("MORPHIC_GROVE", 1, None),
+                ("SAPPHIRE_SEED", 0, None), ("SAPPHIRE_SEED", 1, None), ("TABLET_OF_TRUTH", 1, None),
+                ("UNREST_SITE", 0, None), ("UNREST_SITE", 1, None), ("WELLSPRING", 0, None), ("WELLSPRING", 1, None),
+                ("WHISPERING_HOLLOW", 0, rich), ("WHISPERING_HOLLOW", 1, None),
+                ("WOOD_CARVINGS", 0, None), ("WOOD_CARVINGS", 1, None), ("WOOD_CARVINGS", 2, None),
+                ("BRAIN_LEECH", 0, None), ("BRAIN_LEECH", 1, None), ("ROOM_FULL_OF_CHEESE", 0, None), ("ROOM_FULL_OF_CHEESE", 1, None),
+                ("SELF_HELP_BOOK", 0, None), ("SELF_HELP_BOOK", 1, None), ("SELF_HELP_BOOK", 2, self.give("card INFLAME Deck")),
+                ("TEA_MASTER", 0, rich), ("TEA_MASTER", 1, rich), ("TEA_MASTER", 2, rich),
+                ("THE_FUTURE_OF_POTIONS", 0, potions), ("THE_FUTURE_OF_POTIONS", 1, potions),
+                ("THIS_OR_THAT", 0, None), ("THIS_OR_THAT", 1, None)):
+            self.event_option(event, option, None, setup)
+        self.run("Tablet of Truth: 2 Deciphers, then Give Up", self.tablet)
+        self.run("event relics: the teas and Chosen Cheese in fights", self.event_relics)
+        self.run("event cards: Peck, Toric Toughness, Spore Mind", self.event_cards)
         self.run("shop relic", self.shop_relic)
         self.run("shop removal", self.shop_removal)
         self.run("shop removal: plain copy first", self.removal_plain_first)
@@ -1171,6 +1300,7 @@ class Check:
         self.run("Driftwood: reroll once", self.driftwood)
         self.run("potion slot 5", self.ten_slots)
         self.run("Sozu: no potions", self.sozu)
+        self.act2_events()  # last: it moves the run to Act 2
         failed = [r for r in self.results if not r[1]]
         print(f"{len(self.results) - len(failed)}/{len(self.results)} passed")
         for name, _, why in failed:
