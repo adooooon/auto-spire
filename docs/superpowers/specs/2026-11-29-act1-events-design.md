@@ -47,7 +47,7 @@ Values in brackets are rolled when the event starts. "Prompt" means the existing
 | Event | IsAllowed | Options |
 |---|---|---|
 | Aroma of Chaos | always | Let Go: transform 1 (prompt). Maintain Control: upgrade 1 (prompt). |
-| Dense Vegetation | always (solo) | Trudge On: 8 HP (unblockable), then gain [61-99] gold. Rest: heal the rest-site amount (`HealRestSiteOption.GetHealAmount`), then a fight with Wrigglers (`DenseVegetationEventEncounter`, not stunned), no rewards, then the event ends. |
+| Dense Vegetation | always (solo) | Trudge On: 8 HP (unblockable), then gain [61-99] gold. Rest: heal the rest-site amount (`HealRestSiteOption.GetHealAmount`), then a fight with Wrigglers (`DenseVegetationEventEncounter`, not stunned) with a Monster room's normal rewards (corrected from the live check: `ShouldGiveRewards` stays true; the event adds no extra rewards), then the event ends. |
 | Luminous Choir | gold ≥ cost [149 − 0..49] | Reach Into the Flesh: remove 2 (prompt), add Spore Mind. Offer Tribute: pay the cost, gain a bag relic (locked if gold < cost). |
 | Morphic Grove | gold ≥ 100 and ≥ 2 transformable cards | Group: lose all gold, transform 2 (prompt). Loner: +5 max HP. |
 | Sapphire Seed | always | Eat: heal 9, upgrade 1 (prompt). Plant: Sown on 1 (enchant prompt). |
@@ -103,7 +103,7 @@ The builder reads each file for anything not shown here (upgrade values, hooks).
 - **Potion offers** reuse "potion": Wellspring's Bottle and Whispering Hollow's 2.
 - **Grid picks** (Brain Leech's 1 of 5, Room Full of Cheese's 2 of 8) are wider than "pick", which holds 4. My call: they reuse the deck prompt's pick-a-card-by-id actions over the offered cards, with the grid's cards shown as appended inputs. Share Knowledge must take one; Gorge takes 2 (whether it can stop early comes from the source).
 - **Tablet of Truth's later pages** are the same event with new options, as Slippery Bridge's "hold on" is now.
-- **Dense Vegetation's fight** runs through the run env's normal fight path, with no rewards, and then the event ends. Whether it counts as a combat for Ember Tea, Chosen Cheese, Guilty, Burning Blood and potion drops comes from the source (`EnterCombatWithoutExitingEvent`, the room type).
+- **Dense Vegetation's fight** runs through the run env's normal fight path as a Monster room, rewards included, and then the event ends. Whether it counts as a combat for Ember Tea, Chosen Cheese, Guilty, Burning Blood and potion drops comes from the source (`EnterCombatWithoutExitingEvent`, the room type).
 
 ## Live
 

@@ -883,3 +883,13 @@ Harness fixes found by the full run:
 
 **Game quirks found:** the console's `enchant` on a combat copy leaves its deck card unenchanted, and the game's `Goopy.AfterCardPlayed` then throws a NullReferenceException on `DeckVersion.Enchantment` (the play is lost), so validate never stages Goopy; Goopy is checked through Pael's Claw. Slither's cost is random on draw, so validate loads the live costs when a hand card has it (as for Snecko Eye).
 
+
+### 2026-11-30: All 21 Act 1 events live (plan 2026-11-29-act1-events)
+
+**Mod:** an event's own card prompt (a transform, removal, upgrade or enchant it opens, and Brain Leech's and Room Full of Cheese's card grids) is tagged with the event id when no relic is on the stack (`AgentSelector.EventInRoom`), so it is answered one card at a time like a relic's. `/state`'s event details add `cardTypes`: The Future of Potions' rolled card type per held potion (its private `_cardTypes`).
+
+**live.py:** every modeled event with 2-3 options asks the run policy, with each option's `Option` built from the event's rolled vars and locked / kills flags (`_event_opts`). The chosen option is remembered (`event_choice`), so its prompt goes through the "deck" decision and its grid through the "grid" decision. A page with one option (Dense Vegetation's Fight, Self Help Book's leave) is taken without asking. Dense Vegetation's fight plays as a normal fight, and its Monster-room rewards follow.
+
+**Checks:** `live_check.py` checks every option of the 16 newer events (HP, max HP, gold, relic and deck changes match the option's `Option`), Tablet of Truth through 2 Deciphers and Give Up, the teas and Chosen Cheese across two fights, Peck, Toric Toughness and Spore Mind against the sim, and the 6 shared events again after `act 2`. A full pass is 114/121: Clarity's hand sizes fail only after other checks (it passes alone, the known state leak), and the 6 enchant-prompt checks failed on a test-side tuple fixed after the pass (they pass alone). `sim.validate --deck` with Peck, Toric Toughness (both upgraded and not), Spore Mind and Poor Sleep over the Act 1 encounters: 546 steps, 0 mismatches.
+
+**Correction found live:** Dense Vegetation's fight gives a Monster room's normal rewards (10-20 gold, a potion roll, a card offer). `EnterCombatWithoutExitingEvent`'s `extraRewards` are in addition to them, and `DenseVegetationEventEncounter` keeps `ShouldGiveRewards`. The sim had dropped them.

@@ -183,8 +183,8 @@ internal static class RunBridge
             atRisk = card == null ? null : card.Id.Entry + (card.IsUpgraded ? "+" : ""),
             vars = ev.DynamicVars.ToDictionary(kv => kv.Key, kv => kv.Value.BaseValue),
             // The Future of Potions: each held potion's rolled card type (PotionToCardType), in Owner.Potions order.
-            cardTypes = (ev.GetType().GetField("_cardTypes", Private)?.GetValue(ev) as System.Collections.IDictionary)?
-                .Cast<System.Collections.DictionaryEntry>().Select(e => new { potion = ((PotionModel)e.Key).Id.Entry, type = e.Value!.ToString() }).ToList(),
+            cardTypes = (ev.GetType().GetField("_cardTypes", Private)?.GetValue(ev) as Dictionary<PotionModel, CardType>)?
+                .Select(kv => new { potion = kv.Key.Id.Entry, type = kv.Value.ToString() }).ToList(),
             options = ev.CurrentOptions.Select(o => new
             {
                 key = o.TextKey,

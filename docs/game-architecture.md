@@ -622,7 +622,7 @@ Known shortcuts are marked `ponytail:` in `engine.py` and `act.py` (grep for the
 | Sunken Statue | always | Sword of Stone / 111±10 gold, then 7 HP |
 | The Legends Were True | deck not empty, HP >= 10 | Spoils Map: an Unplayable card / 8 HP for a potion, uniform over the pool |
 | Aroma of Chaos | always | transform 1 / upgrade 1 |
-| Dense Vegetation | always | 8 HP, then 61-99 gold / a rest-site heal (Stone Humidifier too), then a fight with 4 Wrigglers (not stunned) and no rewards |
+| Dense Vegetation | always | 8 HP, then 61-99 gold / a rest-site heal (Stone Humidifier too), then a fight with 4 Wrigglers (not stunned) and a Monster room's rewards |
 | Luminous Choir | gold >= 149 | remove 2, then Spore Mind / pay 149 - (0-49) for a bag relic (locked if short) |
 | Morphic Grove | gold >= 100, 2+ transformable cards | lose all gold, transform 2 / +5 max HP |
 | Sapphire Seed | always | heal 9, upgrade 1 / Sown on 1 card |
@@ -641,7 +641,7 @@ Known shortcuts are marked `ponytail:` in `engine.py` and `act.py` (grep for the
 - **New relics:** Bone Tea upgrades the first hand of the next fight; Ember Tea gives +2 Strength at the start of each of the next 5 fights; Tea of Discourtesy shuffles 2 Dazed into the next fight's draw pile; Chosen Cheese gives +1 max HP after every fight. They are Event rarity and never in a relic bag.
 - **New cards:** Peck (1 energy, 2 damage x3, x4 upgraded), Toric Toughness (2 energy, 5 Block now and again after Block clears on each of the next 2 turns; 7 upgraded), Spore Mind (a 1-cost curse with Exhaust), Poor Sleep (an Unplayable curse with Retain).
 - **Grids:** Brain Leech's and Room Full of Cheese's card grids are the "grid" decision, picked one card at a time by id.
-- **Dense Vegetation's fight** gives no gold, potion or card reward, but Burning Blood and the after-combat relics still run. Dying in it ends the run in the event.
+- **Dense Vegetation's fight** (`EnterCombatWithoutExitingEvent`) is a Monster room: its encounter keeps `ShouldGiveRewards`, so 10-20 gold, a potion roll and a card offer follow (the event adds no extra rewards), and the event ends. Dying in it ends the run in the event.
 - **Act 2:** the 6 shared events (Brain Leech, Room Full of Cheese, Self Help Book, Tea Master, The Future of Potions, This or That) play there too, with Act 2's card upgrade rolls.
 - **HP loss outside combat:** Tungsten Rod applies, Beating Remnant doesn't (combat only), and Lizard Tail saves the player at max(1, 50% of max HP).
 - **Gold:** `GainGold` truncates decimals. Jungle Maze deals its damage first, so dying there pays no gold.

@@ -218,8 +218,8 @@ class Check:
                 g.do_rewards(s["rewards"])
             elif s["screen"] == "choice":
                 g.do_choice(s["choice"])
-            elif s["screen"] == "combat":  # an event's fight (Dense Vegetation)
-                g.play_fight()
+            elif s["screen"] == "combat":  # an event's fight (Dense Vegetation): won by console, its rewards follow
+                self.finish_fight()
             elif s["screen"] == "cardReward" and s.get("details"):  # Glass Eye's offers: take the first modeled card
                 model, g.run_model = g.run_model, Fixed(first_pick)
                 try:
@@ -233,7 +233,7 @@ class Check:
     def event_option(self, event: str, option: int, expect=None, setup=None, tag: str = "") -> None:
         """Choose `option` live and answer what it leaves (prompt, grid, rewards, fight) through live.py, as a run would. The
         HP, max HP, gold, relic and deck changes must be what _event_opts' Option says (a bag relic can move HP and gold, a
-        fight moves HP: those are left out)."""
+        fight moves HP and pays its rewards: those are left out)."""
         def check():
             self.do("heal 999")
             if event == "SLIPPERY_BRIDGE":
@@ -248,12 +248,19 @@ class Check:
             assert opt.available, (event, option, d["options"])
             g.event_choice = (event, opt)
             self.do(f"option {option}", settle=0.5)
+            page = (d["finished"], [o["key"] for o in d["options"]])
+            self.wait(lambda s: s["screen"] != "event" or not s.get("details")
+                      or (s["details"]["finished"], [o["key"] for o in s["details"]["options"]]) != page
+                      or (s["player"]["hp"], s["player"]["gold"]) != (before["hp"], before["gold"]), "the option to land")
             if event == "SLIPPERY_BRIDGE" and option == 1:  # hold on again costs 1 more, then let the card go
                 s = self.wait(lambda s: s["player"]["hp"] != before["hp"], "the option to take effect")
                 assert before["hp"] - s["player"]["hp"] == opt.hp_loss and s["details"]["vars"]["HpLoss"] == opt.hp_loss + 1, s["details"]
                 self.do("option 0", settle=0.5)
             self.leave_event()
             time.sleep(1.0)
+            if opt.fight:  # the fight's rewards screen stays on the overlay stack under the map: surface it, then clear it
+                self.do("close_map", settle=0.5)
+            self.leave_rewards()
             s = self.client.state()
             p = s["player"]
             deck0, deck1 = [_cid(c) for c in before["deck"]], [_cid(c) for c in p["deck"]]
@@ -261,7 +268,7 @@ class Check:
                 max_hp = before["maxHp"] + opt.max_hp
                 assert p["maxHp"] == max_hp, ("maxHp", before["maxHp"], p["maxHp"], opt)
                 assert p["hp"] == min(max_hp, before["hp"] - opt.hp_loss + opt.heal + max(opt.max_hp, 0)), ("hp", before["hp"], p["hp"], opt)
-            if opt.relic != "BAG":
+            if opt.relic != "BAG" and not opt.fight:  # a fight's Monster-room rewards pay gold too
                 assert p["gold"] - before["gold"] == int(opt.gold), ("gold", before["gold"], p["gold"], opt)
             held = {r["id"] for r in p["relics"]}
             if opt.relic == "BAG":
@@ -957,7 +964,7 @@ class Check:
         g.run.sync(self.client.state())
         sim = Run(random.Random(0))
         sim.deck, sim.relics, sim.deck_prompt = list(g.run.deck), set(), None
-        sim._enchant_queue = [(name, amount, least)]
+        sim._enchant_queue = [(name, amount, least, None)]
         assert sim._open_deck(("enchant", picks)), sim.deck
         self.staged.append(relic)
         self.do(f"relic {relic}", settle=1.0)

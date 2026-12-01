@@ -235,7 +235,7 @@ class RunPolicyEnv(gym.Env):
             self.decision = "deck"
         elif reward[0] == "grid":
             self.decision = "grid"
-        elif reward[0] == "fight":  # an event's fight (Dense Vegetation): no rewards, then the rest of the queue
+        elif reward[0] == "fight":  # an event's fight (Dense Vegetation): a Monster room's fight and rewards, then the path
             if self.defer_fights:
                 self.event_fight = reward[1]
             else:
@@ -246,13 +246,12 @@ class RunPolicyEnv(gym.Env):
         if not won:
             self.done = True
             return 0.0, True
-        if self.room == "Event":  # EnterCombatWithoutExitingEvent with no rewards: only the after-combat relics
-            self.run.win_event_fight()
-            self._advance()
-            return 0.0, False
-        offered = self.run.win(self.room)
+        # An event's fight (EnterCombatWithoutExitingEvent) is a Monster room: its encounter keeps ShouldGiveRewards, so the
+        # normal gold, potion roll and card offer follow (the event's extra rewards are none).
+        room = "Monster" if self.room == "Event" else self.room
+        offered = self.run.win(room)
         reward = FLOOR_REWARD
-        if self.room == "Boss":
+        if room == "Boss":
             reward += CLEAR_REWARD
             if self.run.act == 1:  # Act 2's boss: the end of the sim's run
                 self.done = self.cleared = True
@@ -260,7 +259,7 @@ class RunPolicyEnv(gym.Env):
             self.acts_cleared += 1
             self.run.next_act()
         self.offered, self.decision, self.back = offered, "pick", "ancient" if self.run.ancient else "path"
-        self.rerollable, self.reroll_kw = True, {"elite": self.room == "Elite", "boss": self.room == "Boss"}
+        self.rerollable, self.reroll_kw = True, {"elite": room == "Elite", "boss": room == "Boss"}
         return reward, False
 
     def play(self, encounter: str) -> bool:

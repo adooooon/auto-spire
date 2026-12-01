@@ -766,7 +766,7 @@ class Run:
         elif event == "TABLET_OF_TRUTH" and option == 0:
             self._tablet_decipher()
         elif event == "DENSE_VEGETATION" and option == 1:
-            self.rest_heal()  # PlayerCmd.MimicRestSiteHeal; the fight gives no rewards (run env)
+            self.rest_heal()  # PlayerCmd.MimicRestSiteHeal; the run env plays the fight as a Monster room, rewards included
             self.pending.append(("fight", "DENSE_VEGETATION_EVENT"))
         elif event == "THE_FUTURE_OF_POTIONS":  # PotionCmd.Discard, then a CardReward (uniform odds), upgraded once generated
             self.potions[opt.trade_slot] = None
@@ -888,12 +888,6 @@ class Run:
         if potion:
             self.pending.append(("potion", potion))
         return offered
-
-    def win_event_fight(self) -> None:
-        """A won event fight (Dense Vegetation: EnterCombatWithoutExitingEvent with no rewards): Burning Blood and the
-        after-combat relics (AfterCombatVictory / AfterCombatEnd still run); no gold, potion roll or card offer."""
-        self.heal(BLACK_BLOOD_HEAL if "TOUCH_OF_OROBAS" in self.relics else BURNING_BLOOD_HEAL)
-        self._after_combat("Event")
 
     def _after_combat(self, room: str) -> None:
         """AfterCombatEnd of the won fight: Pumpkin Candle's Kindle, Fishing Rod (Monster rooms), Lasting Candy's count and

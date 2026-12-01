@@ -553,8 +553,8 @@ assert renv.decision == "grid" and renv.action_masks()[ENCHANT_DONE]
 renv.step(ENCHANT_DONE)
 assert renv.decision == "path" and renv.run.grid is None
 
-# Review Focus 4: Dense Vegetation's Rest plays a fight, then back to the path with no card offer, gold or potion roll; Chosen
-# Cheese and Burning Blood still fire. Losing it ends the run in the event.
+# Review Focus 4: Dense Vegetation's Rest plays a fight in a Monster room: its normal rewards follow (10-20 gold, a card offer,
+# a potion roll), Chosen Cheese fires, then the path. Losing it ends the run in the event.
 outcomes = set()
 for seed in range(30):
     renv.reset(seed=seed)
@@ -571,8 +571,8 @@ for seed in range(30):
         assert info["died_at"] == "A1:Event" and rew == 0 and not info["cleared"], info["died_at"]
         outcomes.add("lost")
     else:
-        assert renv.decision == "path" and renv.run.deck == deck and renv.run.potion_drop is None and not renv.run.pending
-        assert renv.run.gold == gold and renv.run.max_hp == m0 + 1, (renv.run.gold, gold)
+        assert renv.decision == "pick" and len(renv.offered) == 3 and renv.back == "path" and renv.run.event is None
+        assert 10 <= renv.run.gold - gold <= 20 and renv.run.max_hp == m0 + 1, (renv.run.gold, gold)
         outcomes.add("won")
 assert outcomes == {"won", "lost"}, outcomes
 
