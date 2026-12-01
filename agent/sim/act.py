@@ -615,8 +615,6 @@ class Run:
                 self.heal(3 * (len(self.deck) // 5))
             if "VENERABLE_TEA_SET" in self.relics:
                 self.relic_state["tea_set"] = 1
-            if "TINY_MAILBOX" in self.relics:
-                self.pending += [("potion", roll_potions(self.rng)[0]) for _ in range(2)]
         elif room == "Shop":
             if "MEAL_TICKET" in self.relics:
                 self.heal(15)
@@ -770,17 +768,18 @@ class Run:
             self.pending.append(("fight", "DENSE_VEGETATION_EVENT"))
         elif event == "THE_FUTURE_OF_POTIONS":  # PotionCmd.Discard, then a CardReward (uniform odds), upgraded once generated
             self.potions[opt.trade_slot] = None
-            cards = self.offer(rarity=opt.reward_rarity, ctype=opt.reward_type, colorless=None)
+            cards = self.offer(rarity=opt.reward_rarity, ctype=opt.reward_type, colorless=None, roll_up=False)
             self.pending.append(("cards", [upgrade(c) if c in UPGRADABLE else c for c in cards]))
         else:
             self._apply_option(event, opt)
             if self.hp <= 0:
                 return
+            # ForNonCombatWith*Odds set NoUpgradeRoll: no Act 2 upgrade roll on these cards.
             if event == "BRAIN_LEECH":  # ForNonCombatWithDefaultOdds: base odds; the grid isn't a CardReward, Rip's is
-                self.pending.append(("grid", (self.offer(reward=False, base=True, n=5), 1, 1)) if option == 0 else
-                                    ("cards", self.offer(base=True, colorless="only")))
+                self.pending.append(("grid", (self.offer(reward=False, base=True, n=5, roll_up=False), 1, 1)) if option == 0 else
+                                    ("cards", self.offer(base=True, colorless="only", roll_up=False)))
             elif event == "ROOM_FULL_OF_CHEESE" and option == 0:  # Commons, uniform odds; CardSelectorPrefs(prompt, 2): min 2
-                self.pending.append(("grid", (self.offer(reward=False, rarity="COMMON", n=8), 2, 2)))
+                self.pending.append(("grid", (self.offer(reward=False, rarity="COMMON", n=8, roll_up=False), 2, 2)))
 
     def _tablet_decipher(self) -> None:
         """TabletOfTruth.Decipher: lose max HP and upgrade one random upgradable card (all of them on the 5th); a cost >= max
@@ -811,8 +810,8 @@ class Run:
             self.lose_hp(opt.hp_loss)
             if self.hp <= 0:
                 return
-        if opt.gold < 0:  # PlayerCmd.LoseGold
-            self.gold += int(opt.gold)
+        if opt.gold < 0:  # PlayerCmd.LoseGold: floors at 0
+            self.gold = max(0, self.gold + int(opt.gold))
         elif opt.gold:
             self.gain_gold(opt.gold)
         if opt.max_hp > 0:
@@ -978,6 +977,8 @@ class Run:
         self.heal(self.rest_heal_amount())
         if "STONE_HUMIDIFIER" in self.relics:  # AfterRestSiteHeal, mimicked or not
             self.gain_max_hp(5)
+        if "TINY_MAILBOX" in self.relics:  # TryModifyRestSiteHealRewards: 2 potion rewards with the heal, mimicked or not
+            self.pending += [("potion", roll_potions(self.rng)[0]) for _ in range(2)]
 
     def grid_pick(self, card: str) -> None:
         """Take one card of the open grid into the deck (CardPileCmd.Add); closes after the last pick."""

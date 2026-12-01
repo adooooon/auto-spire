@@ -348,7 +348,9 @@ r = fresh("MEAL_TICKET"); r.hp = 50; r.enter(room_of(r, "RestSite")); r.rest("HE
 r = fresh("REGAL_PILLOW"); r.hp = 1; r.enter(room_of(r, "RestSite")); assert r.hp == 1; r.rest("HEAL"); assert r.hp == 1 + 24 + 15
 r = fresh("ETERNAL_FEATHER"); r.hp = 1; r.enter(room_of(r, "RestSite")); assert r.hp == 1 + 6; r.rest("HEAL"); assert r.hp == 1 + 6 + 24  # deck of 10
 r = fresh("ETERNAL_FEATHER"); r.hp = 1; r.enter(room_of(r, "Shop")); assert r.hp == 1
-r = fresh("TINY_MAILBOX"); r.enter(room_of(r, "RestSite")); assert [k for k, _ in r.pending] == ["potion"] * 2
+r = fresh("TINY_MAILBOX"); r.enter(room_of(r, "RestSite")); assert r.pending == []  # TryModifyRestSiteHealRewards: on the heal
+r.rest("HEAL"); assert [k for k, _ in r.pending] == ["potion"] * 2
+r = fresh("TINY_MAILBOX"); r.enter(room_of(r, "RestSite")); r.rest("SMITH", "BASH"); assert r.pending == []
 r = fresh("TINY_MAILBOX"); r.enter(room_of(r, "Shop")); assert r.pending == []
 r = fresh("VENERABLE_TEA_SET"); r.enter(room_of(r, "RestSite")); assert r.relic_state["tea_set"] == 1
 r = fresh("VENERABLE_TEA_SET"); r.enter(room_of(r, "Shop")); assert "tea_set" not in r.relic_state
@@ -1010,7 +1012,7 @@ def test_sozu_after_phial():
     assert [p for p in r.potions if p] == held  # what was already held stays
     assert not r.procure("BLOCK_POTION") and r.pending == []
     r.pending.append(("potion", "BLOCK_POTION")); assert r.next_reward() is None  # a potion reward is dropped
-    r.obtain("TINY_MAILBOX", "t"); r.enter(room_of(r, "RestSite")); assert r.next_reward() is None
+    r.obtain("TINY_MAILBOX", "t"); r.enter(room_of(r, "RestSite")); r.rest("HEAL"); assert r.next_reward() is None
     r.obtain("ALCHEMICAL_COFFER", "t"); assert [p for p in r.potions if p] == held and len(r.potions) == 8
     r.obtain("LOST_COFFER", "t"); assert [k for k, _ in r.pending] == ["cards", "potion"]; r.next_reward(); assert r.next_reward() is None
     r.potions[2] = "ENTROPIC_BREW"; r.drink(2); assert [p for p in r.potions if p] == held  # Entropic Brew fills nothing
@@ -1577,7 +1579,8 @@ c = _SC(rng=random.Random(2))
 c.fight("DENSE_VEGETATION_EVENT", ["STRIKE_IRONCLAD"] * 10)
 assert [e.move for e in c.enemies] == ["NASTY_BITE_MOVE", "WRIGGLE_MOVE"] * 2, [e.move for e in c.enemies]
 
-# Review Focus 3: the 6 shared events play in Act 2, with Act 2's card odds and upgrade rolls; Tea Master is allowed there.
+# Review Focus 3: the 6 shared events play in Act 2; Tea Master is allowed there. Their cards never roll an upgrade in either act
+# (ForNonCombatWith*Odds set NoUpgradeRoll): Brain Leech's grid and Rip's reward, Room Full of Cheese's grid.
 SHARED = ("BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "TEA_MASTER", "THE_FUTURE_OF_POTIONS", "THIS_OR_THAT")
 assert set(SHARED) <= set(_HEA) and set(SHARED) <= set(_ME) and len(_ME) == 21 and _ME[:5] == (
     "BYRDONIS_NEST", "JUNGLE_MAZE_ADVENTURE", "SLIPPERY_BRIDGE", "SUNKEN_STATUE", "THE_LEGENDS_WERE_TRUE")
@@ -1592,8 +1595,19 @@ for s in range(40):
         for name in SHARED:
             r.start_event(name)
             assert r.event == name
-        r.start_event("BRAIN_LEECH")
-        r.choose_event(0)
-        ups[act] += sum(c.endswith("+") for c in r.next_reward()[1][0])
-assert ups[0] == 0 and ups[1] > 0, ups
+        for name, opt in (("BRAIN_LEECH", 0), ("BRAIN_LEECH", 1), ("ROOM_FULL_OF_CHEESE", 0)):
+            r.hp = 40
+            r.start_event(name)
+            r.choose_event(opt)
+            kind, what = r.next_reward()
+            ups[act] += sum(c.endswith("+") for c in (what[0] if kind == "grid" else what))
+            r.grid, r.pending = None, []
+assert ups == {0: 0, 1: 0}, ups
+r = _ev("WHISPERING_HOLLOW", gold=10)  # PlayerCmd.LoseGold floors at 0 (event practice can pay more than is held)
+r.choose_event(0)
+assert r.gold == 0
+r = _ev("DENSE_VEGETATION", hp=40)  # its Rest is a rest-site heal: Tiny Mailbox's 2 potions come with it
+r.relics.add("TINY_MAILBOX")
+r.choose_event(1)
+assert [k for k, _ in r.pending] == ["potion", "potion", "fight"], r.pending
 print("act 1 events task 3 ok")
