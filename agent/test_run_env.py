@@ -103,7 +103,6 @@ for seed in range(200):
     met |= {e for e, *_ in info["event_log"]}
 assert np.mean(floors) > 1.5, np.mean(floors)  # random combat dies early, but climbs a little
 from sim.events import MODELED_EVENTS as _ME  # noqa: E402
-assert set(_ME[5:]) <= met, sorted(set(_ME[5:]) - met)
 
 # Review focus 5: same seed, same map.
 a, b = RunPolicyEnv(), RunPolicyEnv()
@@ -589,15 +588,37 @@ for i in range(200):
     penv.reset(seed=i)
     enter_event(penv, "TEA_MASTER", gold=77 + 100, hp=40)
     assert penv.decision == "event" and penv.run.event == "TEA_MASTER"
-    assert 10 <= penv.run.hp <= penv.run.max_hp and 0 <= penv.run.gold <= 400
+    assert 1 <= penv.run.hp <= penv.run.max_hp and 150 <= penv.run.gold <= 400  # Tea Master needs 150 gold
     g = penv.run.gold
     assert [o.available for o in penv.run.event_opts] == [g >= 50, g >= 150, True], g
     changed += (penv.run.hp, penv.run.gold) != (40, 177)
 assert 70 <= changed <= 130, changed
+low = set()
+for i in range(100):  # HP can go down to 1, even under 10 max HP (Tablet of Truth); Legends still needs HP >= 10
+    penv.reset(seed=i)
+    penv.run.max_hp = 2
+    enter_event(penv, "TEA_MASTER", gold=177, hp=2)
+    assert penv.decision == "event" and 1 <= penv.run.hp <= 2
+    low.add(penv.run.hp)
+    penv.reset(seed=i)
+    enter_event(penv, "THE_LEGENDS_WERE_TRUE", hp=40)
+    assert penv.run.hp >= 10
+assert low == {1, 2}, low
 for i in range(20):  # off by default, so evaluation stays on real runs
     renv.reset(seed=i)
     enter_event(renv, "THE_LEGENDS_WERE_TRUE", gold=77)
     assert (renv.run.hp, renv.run.gold) == (40, 77)
+# The Future of Potions needs 2 potions held, which random runs rarely still have: play it through from a forced entry.
+for i in range(20):
+    renv.reset(seed=i)
+    enter_event(renv, "THE_FUTURE_OF_POTIONS")
+    obs, done = renv._obs(), False
+    while not done:
+        mask = renv.action_masks()
+        assert mask.any() and obs.min() >= -1 and obs.max() <= 10, renv.decision
+        obs, _, done, _, info = renv.step(int(rng.choice(np.flatnonzero(mask))))
+    met |= {e for e, *_ in info["event_log"]}
+assert set(_ME[5:]) <= met, sorted(set(_ME[5:]) - met)  # the random sweep (top of file) met the rest
 print("event env checks ok")
 
 import gzip

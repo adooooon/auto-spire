@@ -214,8 +214,14 @@ class RunPolicyEnv(gym.Env):
             return None
         if self.run.event:
             self.decision = "event"
-            if self.event_practice and self.run.rng.random() < 0.5:  # HP >= 10: The Legends Were True's IsAllowed
-                self.run.hp, self.run.gold = self.run.rng.randint(10, self.run.max_hp), self.run.rng.randint(0, 400)
+            if self.event_practice and self.run.rng.random() < 0.5:
+                old, allowed = (self.run.hp, self.run.gold), self.run.event_allowed[self.run.event]
+                for _ in range(20):  # redraw until the event's IsAllowed holds (Legends HP >= 10, Tea Master gold...)
+                    self.run.hp, self.run.gold = self.run.rng.randint(1, self.run.max_hp), self.run.rng.randint(0, 400)
+                    if allowed(self.run):
+                        break
+                else:
+                    self.run.hp, self.run.gold = old  # the real values were allowed: the event was picked with them
                 self.run.start_event(self.run.event)  # the options follow the new HP and gold (prices, "all your gold", heals)
             return None
         self._advance()  # Treasure and Rest can queue rewards (Tiny Mailbox)
