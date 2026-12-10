@@ -90,7 +90,9 @@ RUN_RELICS = frozenset({
     # fights (engine.py); like Mystic Lighter they stay out of COMBAT_RELICS (a random combat relic would have no counter).
     "BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE",
 })
-EVENT_RELICS = frozenset({"BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE"})
+EVENT_RELICS = frozenset({"BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE",
+                          # Act 2 events: Colossal Flower, Lost Wisp, Doll Room's dolls
+                          "POLLINOUS_CORE", "LOST_WISP", "DAUGHTER_OF_THE_WIND", "MR_STRUGGLES"})
 # The relics with an effect inside a fight (the combat env's random relics draw only from these).
 COMBAT_RELICS = frozenset({
     "AKABEKO", "ANCHOR", "ART_OF_WAR", "BAG_OF_MARBLES", "BAG_OF_PREPARATION", "BEATING_REMNANT", "BELLOWS", "BELT_BUCKLE",
@@ -106,6 +108,7 @@ COMBAT_RELICS = frozenset({
     "VENERABLE_TEA_SET", "VEXING_PUZZLEBOX", "BOOMING_CONCH", "PAELS_FLESH", "PAELS_TEARS", "PAELS_BLOOD", "VERY_HOT_COCOA",
     "TOASTY_MITTENS", "SEAL_OF_GOLD", "RADIANT_PEARL", "RUNIC_PYRAMID", "SNECKO_EYE", "ECTOPLASM", "SOZU", "PRISMATIC_GEM",
     "BIIIG_HUG", "PETRIFIED_TOAD", "GAMBLING_CHIP", "TOOLBOX", "RAZOR_TOOTH", "PHILOSOPHERS_STONE", "VELVET_CHOKER",
+    "POLLINOUS_CORE", "LOST_WISP", "DAUGHTER_OF_THE_WIND", "MR_STRUGGLES",  # Act 2 events
 })
 UPGRADE_RELICS = frozenset({"WAR_PAINT", "WHETSTONE", "MINIATURE_CANNON", "STONE_CRACKER", "BELLOWS", "FROZEN_EGG", "MOLTEN_EGG", "TOXIC_EGG", "GIRYA", "SHOVEL", "LAVA_LAMP"})
 # ^ the relics the card-upgrades plan modeled (upgrades, Lift, Dig)

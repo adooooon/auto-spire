@@ -95,6 +95,12 @@ CARDS: dict[str, CardDef] = {c.id: c for c in [
     # Wood Carvings' event cards (CardRarity.Event). Toric Toughness: 5 Block, and again after each of the next 2 block clears.
     CardDef("PECK", "Peck", "Attack", 1, "AnyEnemy", rarity="Event", damage=2, hits=3, generated=False),
     CardDef("TORIC_TOUGHNESS", "Toric Toughness", "Skill", 2, "Self", rarity="Event", block=5, special=True, generated=False),
+    # Act 2 events' cards (CardRarity.Event): Bugslayer's Squash and Exterminate, Spirit Grafter's Metamorphosis (3 random Ironclad
+    # Attacks into the draw pile, free this combat), Zen Weaver's Enlightenment (hand costs at most 1 this turn; upgraded: this combat).
+    CardDef("SQUASH", "Squash", "Attack", 1, "AnyEnemy", rarity="Event", damage=10, vulnerable=2, generated=False),
+    CardDef("EXTERMINATE", "Exterminate", "Attack", 1, "AllEnemies", rarity="Event", damage=3, hits=4, generated=False),
+    CardDef("METAMORPHOSIS", "Metamorphosis", "Skill", 2, "Self", rarity="Event", exhaust=True, special=True, generated=False),
+    CardDef("ENLIGHTENMENT", "Enlightenment", "Skill", 0, "Self", rarity="Event", exhaust=True, special=True, generated=False),
     # Ancient cards (the Ancients' relics add them) and tokens.
     CardDef("NEOWS_FURY", "Neow's Fury", "Attack", 1, "AnyEnemy", rarity="Ancient", damage=10, exhaust=True, special=True,
             generated=False),  # then up to 2 discard cards to hand
@@ -356,6 +362,9 @@ UPGRADES: dict[str, dict] = {
     "THE_GAMBIT": dict(block=75), "THINKING_AHEAD": dict(exhaust=False), "THRUMMING_HATCHET": dict(damage=14),
     "NEOWS_FURY": dict(damage=14), "BREAK": dict(damage=30, vulnerable=7), "RELAX": dict(block=18),
     "PECK": dict(hits=4), "TORIC_TOUGHNESS": dict(block=7),
+    "SQUASH": dict(damage=12, vulnerable=3), "EXTERMINATE": dict(damage=4),
+    "METAMORPHOSIS": {},  # engine: 5 Attacks instead of 3
+    "ENLIGHTENMENT": {},  # engine: for the rest of combat instead of this turn
     "BRIGHTEST_FLAME": dict(energy=3, draw=3), "CORRUPTION": dict(cost=2), "LUMINESCE": dict(energy=3),
     "ULTIMATE_DEFEND": dict(block=15), "ULTIMATE_STRIKE": dict(damage=20), "VOLLEY": dict(damage=14),
 }
@@ -409,7 +418,8 @@ def upgrade(cid: str) -> str:
 
 # --- Enchantments (EnchantmentModel.cs, Models.Enchantments/<Name>.cs). The order is the observation order. ---
 ENCHANTMENTS = ("SHARP", "ADROIT", "MOMENTUM", "ROYALLY_APPROVED", "SWIFT", "GOOPY", "CLONE", "IMBUED", "TEZCATARAS_EMBER",
-                "SOWN", "SLITHER", "NIMBLE", "GLAM")
+                "SOWN", "SLITHER", "NIMBLE", "GLAM",
+                "PERFECT_FIT", "VIGOROUS", "CORRUPTED")  # Act 2 events: Field of Man-Sized Holes, Stone of All Time, Symbiote
 # CardModel.GainsBlock overrides (=> true) among the modeled cards: Nimble's CanEnchant.
 GAINS_BLOCK = frozenset({"ARMAMENTS", "BLOOD_WALL", "COLOSSUS", "DEFEND_IRONCLAD", "EQUILIBRIUM", "EVIL_EYE", "EXPECT_A_FIGHT",
                          "FINESSE", "FISTICUFFS", "FLAME_BARRIER", "IMPERVIOUS", "IRON_WAVE", "PANIC_BUTTON", "RELAX",
@@ -430,7 +440,7 @@ def can_enchant(card: str, name: str) -> bool:
     c = CARDS[card]
     if enchantment(card) or c.type in ("Status", "Curse", "Quest") or c.cost < 0:
         return False
-    if name in ("SHARP", "MOMENTUM"):
+    if name in ("SHARP", "MOMENTUM", "VIGOROUS", "CORRUPTED"):
         return c.type == "Attack"
     if name == "ROYALLY_APPROVED":
         return c.type in ("Attack", "Skill")

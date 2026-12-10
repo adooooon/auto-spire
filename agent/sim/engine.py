@@ -138,6 +138,7 @@ class MonsterDef:
     on_death_spawn: tuple[str, ...] = ()  # InfestedPower: monsters spawned (stunned) on death
     powers: tuple[tuple[str, int], ...] = ()  # applied in AfterAddedToRoom, kept in _Enemy.pw (Hive monsters)
     reattach: bool = False  # ReattachPower: stays in combat when killed, unhittable, heals back while another segment lives
+    strength: int = 0  # Strength applied in AfterAddedToRoom (Mysterious Knight)
 
 
 _LEAF_S_RAND: Branch = (("TACKLE_MOVE", 1), ("GOOP_MOVE", 1))
@@ -469,6 +470,15 @@ MONSTERS: dict[str, MonsterDef] = {m.model_id: m for m in [
         "SALIVATE_MOVE": Move("Buff", strength=2),
     }, "LIQUIFY_GROUND_MOVE", {"LIQUIFY_GROUND_MOVE": "THRASH_MOVE", "THRASH_MOVE": "LUNGING_BITE_MOVE",
                                "LUNGING_BITE_MOVE": "SALIVATE_MOVE", "SALIVATE_MOVE": "THRASH_MOVE_2", "THRASH_MOVE_2": "THRASH_MOVE"}),
+    # The Lantern Key's fight (MysteriousKnightEventEncounter): MysteriousKnight is a FlailKnight (FlailKnight.cs, 101 HP at
+    # A0) that adds 6 Strength and 6 Plating in AfterAddedToRoom. RAM first, then RAND: AddBranch(WAR_CHANT, CannotRepeat),
+    # AddBranch(FLAIL, 2), AddBranch(RAM, 2): equal weights, at most 1 / 2 / 2 in a row.
+    MonsterDef("MYSTERIOUS_KNIGHT", "Mysterious Knight", (101, 101), {
+        "WAR_CHANT": Move("Buff", strength=3),
+        "FLAIL_MOVE": Move("Attack", damage=9, hits=2),
+        "RAM_MOVE": Move("Attack", damage=15),
+    }, "RAM_MOVE", {m: (("WAR_CHANT", 1), ("FLAIL_MOVE", 2), ("RAM_MOVE", 2)) for m in ("WAR_CHANT", "FLAIL_MOVE", "RAM_MOVE")},
+        powers=(("PlatingPower", 6),), strength=6),
 ]}
 SEGMENT_STARTS = ("WRITHE_MOVE", "BULK_MOVE", "CONSTRICT_MOVE")
 RUBY_RAIDERS = ("AXE_RUBY_RAIDER", "ASSASSIN_RUBY_RAIDER", "BRUTE_RUBY_RAIDER", "CROSSBOW_RUBY_RAIDER", "TRACKER_RUBY_RAIDER")
@@ -516,6 +526,7 @@ def encounter_roster(encounter: str, rng: random.Random) -> list[str]:
         "NIBBITS_WEAK": ["NIBBIT"],
         # DenseVegetationEventEncounter: 4 Wrigglers, StartStunned false, so INIT_MOVE's slot openers.
         "DENSE_VEGETATION_EVENT": ["WRIGGLER:" + m for m in WRIGGLER_SLOT_OPENERS],
+        "MYSTERIOUS_KNIGHT_EVENT": ["MYSTERIOUS_KNIGHT"],  # The Lantern Key's fight
         "SHRINKER_BEETLE_WEAK": ["SHRINKER_BEETLE"],
         "FUZZY_WURM_CRAWLER_WEAK": ["FUZZY_WURM_CRAWLER"],
         # NibbitsNormal.cs: front opens SLICE, back opens HISS (Nibbit's not-alone branch).
@@ -634,7 +645,7 @@ class _Enemy:
     def spawn(cls, d: MonsterDef, rng: random.Random, first: str = "") -> "_Enemy":
         hp = rng.randint(*d.hp)
         return cls(d, hp, hp, first or pick_move(d.first, [], rng), block=d.start_block,
-                   artifact=d.artifact, slippery=d.slippery, pw=dict(d.powers))
+                   artifact=d.artifact, slippery=d.slippery, pw=dict(d.powers), strength=d.strength)
 
 
 # PowerInstanceType.Instanced: every application is its own power, kept in SimCombat.inst as [Amount, *state]; this is
@@ -1090,6 +1101,12 @@ class SimCombat:
             self._draw(3)
         elif pid == "FIRE_POTION":
             self._damage_enemy(target, 20)
+        elif pid == "FOUL_POTION":  # 12 Unpowered to every non-pet creature: CombatState.Creatures is allies, then enemies
+            self._damage_player(12)
+            if self.in_combat:
+                for e in self._hittable():
+                    self._damage_enemy(e, 12)
+                self._check_win()
         elif pid == "SHAPED_ROCK":  # Unpowered, like Fire Potion
             self._damage_enemy(target, 15)
         elif pid == "EXPLOSIVE_AMPOULE":
@@ -1340,6 +1357,10 @@ class SimCombat:
             elif name in ("SWIFT", "SOWN") and not st.get("disabled"):  # Status Normal -> Disabled: once per combat
                 st["disabled"] = True
                 self._draw(n) if name == "SWIFT" else self._gain_energy(n)
+            elif name == "VIGOROUS":  # AfterCardPlayed: Status -> Disabled (the bonus was in this play's damage)
+                st["disabled"] = True
+            elif name == "CORRUPTED":  # OnPlay: 2 damage to the owner, Unblockable | Unpowered
+                self._lose_hp(2, from_card=True)
             elif name == "MOMENTUM":  # ExtraDamage += Amount, for the next plays this combat
                 st["momentum"] = st.get("momentum", 0) + n
             elif name == "GOOPY":  # AfterCardPlayed: Amount++ here and on the deck card
@@ -1412,6 +1433,8 @@ class SimCombat:
         ponytail: relic order assumed as written here, after the powers; the game's is the player's relic list order."""
         R, st, rt = self.relics, self.relic_state, self.rt
         if card.type == "Attack":
+            if "DAUGHTER_OF_THE_WIND" in R:  # 1 Block (Unpowered) per Attack played
+                self._gain_block(1)
             if "NUNCHAKU" in R:
                 st["nunchaku"] = (st.get("nunchaku", 0) + 1) % 10
                 if not st["nunchaku"]:
@@ -1435,6 +1458,8 @@ class SimCombat:
             if "LETTER_OPENER" in R and self.skills_done % 3 == 0:
                 self._damage_all(5)
         elif card.type == "Power":
+            if "LOST_WISP" in R and self.in_combat:  # 8 Unpowered to every hittable enemy
+                self._damage_all(8)
             if "PERMAFROST" in R and not rt.get("permafrost"):
                 rt["permafrost"] = 1
                 self._gain_block(7)
@@ -1634,6 +1659,22 @@ class SimCombat:
             self._gain_energy(3 + up)
         elif b == "INFERNAL_BLADE":  # a random Ironclad Attack, free this turn
             self._add_to_hand(self._free_this_turn(self.rng.choice([c for c in GENERATED if CARDS[c].type == "Attack"])))
+        elif b == "METAMORPHOSIS":  # CardFactory.GetForCombat: 3 (+2) random Ironclad Attacks, free this combat, at random draw spots
+            for c in [self.rng.choice([c for c in GENERATED if CARDS[c].type == "Attack"]) for _ in range(3 + 2 * up)]:
+                c = CardCopy(c)
+                c.free_combat = True
+                self.draw_pile.insert(self.rng.randint(0, len(self.draw_pile)), c)
+        elif b == "ENLIGHTENMENT":  # hand costs at most 1 (reduceOnly): this turn or until played; upgraded: this combat
+            for i, c in enumerate(self.hand):
+                if CARDS[c].x_cost or CARDS[c].cost < 0 or self.cost(c) <= 1:
+                    continue
+                if type(c) is str:
+                    c = self.hand[i] = CardCopy(c)
+                if up:
+                    c.combat_cost = 1
+                else:
+                    c.cost_override = 1
+                    self.rt["snecko"] = 1
         elif b == "ALCHEMIZE":  # the potion is rolled even if the slots are full (then TryToProcure fails)
             self._procure_potion(random_potion(self.rng, in_combat=True))
         elif b == "SECOND_WIND":  # Block 5, +2
@@ -1886,9 +1927,10 @@ class SimCombat:
         else:  # Brand: Strength 1, +1
             self._gain_strength(1 + is_upgraded(source))
 
-    def _ench_damage(self) -> int:
-        """EnchantDamageAdditive of the copy being played (Sharp n, Momentum's ExtraDamage, Tezcatara's Ember 3) and
-        Mystic Lighter's ModifyDamageAdditive (9 for an enchanted card). Only _hit's powered attack damage reads it."""
+    def _ench_damage(self, relic: bool = True) -> int:
+        """EnchantDamageAdditive of the copy being played (Sharp n, Momentum's ExtraDamage, Tezcatara's Ember 3, Vigorous n
+        until played) and Mystic Lighter's ModifyDamageAdditive (9 for an enchanted card; relic=False leaves it out).
+        Only _hit's powered attack damage reads it."""
         copy = self._playing[-1] if self._playing else None
         e = enchantment(copy) if copy is not None else None
         if not e:
@@ -1896,13 +1938,24 @@ class SimCombat:
         bonus = {"SHARP": e[1], "TEZCATARAS_EMBER": 3}.get(e[0], 0)
         if e[0] == "MOMENTUM":
             bonus = _ench_state(copy).get("momentum", 0)
-        return bonus + (9 if "MYSTIC_LIGHTER" in self.relics else 0)
+        if e[0] == "VIGOROUS" and not _ench_state(copy).get("disabled"):
+            bonus = e[1]
+        return bonus + (9 if relic and "MYSTIC_LIGHTER" in self.relics else 0)
+
+    def _corrupted(self) -> bool:
+        copy = self._playing[-1] if self._playing else None
+        return copy is not None and (enchantment(copy) or ("",))[0] == "CORRUPTED"
 
     def _hit(self, card, target: _Enemy | None, base: int, hits: int = 1) -> None:
-        # Vigor and Strike Dummy add to the base like Strength; Pen Nib doubles the attack it fires on.
-        base += self.pw.get("VigorPower", 0) + (3 if "STRIKE_DUMMY" in self.relics and card.strike else 0)
-        base += 3 if "MINIATURE_CANNON" in self.relics and is_upgraded(card.id) else 0  # ModifyDamageAdditive
-        base += self._ench_damage()
+        # The card's DamageVar: its value plus the enchantment's additive, times the enchantment's multiplicative (Corrupted x1.5).
+        # Then the hooks add like Strength: Vigor, Strike Dummy, Miniature Cannon, Mystic Lighter. Kept in halves when x1.5.
+        # Pen Nib doubles the attack it fires on.
+        hooks = self.pw.get("VigorPower", 0) + (3 if "STRIKE_DUMMY" in self.relics and card.strike else 0)
+        hooks += 3 if "MINIATURE_CANNON" in self.relics and is_upgraded(card.id) else 0
+        hooks += self._ench_damage() - self._ench_damage(relic=False)
+        own = base + self._ench_damage(relic=False)
+        half = 2 if self._corrupted() else 1
+        base = own * 3 + 2 * hooks if half == 2 else own + hooks
         mult = 2 if self.rt.get("pen_play") == self._play_id else 1
         giga = card.type == "Attack" and self.pw.get("GigantificationPower")  # x3 on every hit of this attack's command
         mult *= 3 if giga else 1
@@ -1920,9 +1973,9 @@ class SimCombat:
                     self._damage_player(t.pw["ThornsPower"])
                     if not self.in_combat:
                         return
-                dmg = player_attack_damage(base + self.strength, t.vulnerable > 0, self.shrunk, self.weak > 0,
+                dmg = player_attack_damage(base + half * self.strength, t.vulnerable > 0, self.shrunk, self.weak > 0,
                                            self.cards_played if t.defn.slow else None, cruelty, mult,
-                                           2 if t.pw.get("FlutterPower") else 1)
+                                           half * (2 if t.pw.get("FlutterPower") else 1))
                 self._dealt = self._damage_enemy(t, dmg, attack=True)
             if not self.in_combat:
                 return
@@ -2033,6 +2086,8 @@ class SimCombat:
         """CardPileCmd.Shuffle: the discard pile and the draw pile shuffled together into the draw pile."""
         self.draw_pile, self.discard_pile = self.discard_pile + self.draw_pile, []
         self.rng.shuffle(self.draw_pile)
+        top = [c for c in self.draw_pile if (enchantment(c) or ("",))[0] == "PERFECT_FIT"]  # ModifyShuffleOrder: to the top
+        self.draw_pile = [c for c in self.draw_pile if not any(c is t for t in top)] + top
         self.shuffles += 1
         if self.shuffles > MAX_SHUFFLES:
             raise SimLoopError(f"{self.shuffles} reshuffles in one fight")
@@ -2540,6 +2595,11 @@ class SimCombat:
         if "PENDULUM" in R and self.in_combat:  # BeforeHandDraw counts the turn, ModifyHandDraw adds the card (2026-11-20 patch: not a later draw)
             self.relic_state["pendulum"] = (self.relic_state.get("pendulum", 0) + 1) % 3
             draw += 0 if self.relic_state["pendulum"] else 1
+        if "POLLINOUS_CORE" in R and self.in_combat:  # BeforeHandDraw: TurnsSeen++ (saved: it carries across combats);
+            self.relic_state["pollinous"] = self.relic_state.get("pollinous", 0) + 1  # ModifyHandDraw at 4: +2, then 0
+            if self.relic_state["pollinous"] >= 4:
+                draw += 2
+                self.relic_state["pollinous"] = 0
         draw += 1 if self.pw.get("ClarityPower") else 0  # ModifyHandDraw
         draw += self.pw.pop("DrawCardsNextTurnPower", 0)  # ModifyHandDraw, removed after the turn starts
         draw += (2 if "SNECKO_EYE" in R else 0) + (1 if "PAELS_BLOOD" in R else 0) + \
@@ -2655,6 +2715,10 @@ class SimCombat:
                 self._gain_energy(1)
         if "BREAD" in R and self.round == 1:
             self.energy = max(0, self.energy - 2)
+        if "MR_STRUGGLES" in R and self._hittable():  # AfterPlayerTurnStart: the turn number to every hittable enemy (Unpowered)
+            self._damage_all(self.round)
+            if not self.in_combat:
+                return
         # ponytail: Ancient relic order assumed Booming Conch, Very Hot Cocoa, Pael's Tears, Seal of Gold, after Bread.
         if "BOOMING_CONCH" in R and self.round <= 1 and self.rt.get("elite"):
             self._gain_energy(1)

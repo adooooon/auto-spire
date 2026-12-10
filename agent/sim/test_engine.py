@@ -413,10 +413,10 @@ from .potions import ANY_TIME, NOT_IN_COMBAT_GEN, POTION_POOL, POTIONS, USABLE, 
 
 # Every pool id is in POTIONS, with the source's TargetType (Self/AnyPlayer -> self, AnyEnemy -> enemy, AllEnemies -> all);
 # Fairy in a Bottle is Automatic.
-assert set(POTIONS) - {"SHAPED_ROCK"} == {p for v in POTION_POOL.values() for p in v} and len(POTIONS) == 49  # Shaped Rock: Token, never rolled
+assert set(POTIONS) - {"SHAPED_ROCK", "FOUL_POTION"} == {p for v in POTION_POOL.values() for p in v} and len(POTIONS) == 50  # Shaped Rock: Token; Foul Potion: Event; never rolled
 assert all(len(v) == 16 for v in POTION_POOL.values())
 _ENEMY = {"BEETLE_JUICE", "FIRE_POTION", "SHAPED_ROCK", "POWDERED_DEMISE", "VULNERABLE_POTION", "WEAK_POTION"}
-_ALL = {"EXPLOSIVE_AMPOULE", "POTION_OF_BINDING", "SHACKLING_POTION"}
+_ALL = {"EXPLOSIVE_AMPOULE", "POTION_OF_BINDING", "SHACKLING_POTION", "FOUL_POTION"}
 assert all(k == ("auto" if p == "FAIRY_IN_A_BOTTLE" else "enemy" if p in _ENEMY else "all" if p in _ALL else "self")
            for p, k in POTIONS.items())
 assert ANY_TIME == {"BLOOD_POTION", "FRUIT_JUICE", "ENTROPIC_BREW"}
@@ -1886,6 +1886,8 @@ SPECIAL = {
     "RELAX": ((), None, lambda c: (c.player_block, c.pw["DrawCardsNextTurnPower"]), (16, 2), (18, 3)),
     "BRIGHTEST_FLAME": ((), None, lambda c: (c.energy, len(c.hand)), (12, 2), (13, 3)),
     "TORIC_TOUGHNESS": ((), None, lambda c: (c.player_block, c.toric), (5, [[5, 2]]), (7, [[7, 2]])),  # Act 1 events plan
+    "METAMORPHOSIS": ((), None, lambda c: len(c.draw_pile), 8, 10),  # Act 2 events plan: 5 Defends + 3 (5) Attacks
+    "ENLIGHTENMENT": (("BLUDGEON",), None, lambda c: getattr(c.hand[0], "combat_cost", None), None, 1),
 }
 assert set(SPECIAL) == {c for c in UPGRADABLE if CARDS[c].special and not CARDS[c].colorless}
 for cid, (hand_, setup, measure, want_b, want_u) in SPECIAL.items():
@@ -3182,7 +3184,7 @@ for s_ in range(200):
 assert hatched == {19, 20, 21, 22}, hatched
 # --- Enchantments (plan 2026-11-28-enchantments, Task 1): data and card copies ---
 from .cards import ENCHANTMENTS, can_enchant, enchantment, enchanted, keywords, DeckCard  # noqa: E402
-assert len(ENCHANTMENTS) == 13 and ENCHANTMENTS[0] == "SHARP" and ENCHANTMENTS[-1] == "GLAM"
+assert len(ENCHANTMENTS) == 16 and ENCHANTMENTS[0] == "SHARP" and ENCHANTMENTS[12] == "GLAM"  # + 3 Act 2 event ones
 assert can_enchant("STRIKE_IRONCLAD", "SHARP") and not can_enchant("DEFEND_IRONCLAD", "SHARP")  # Attacks only
 assert can_enchant("DEFEND_IRONCLAD", "GOOPY") and not can_enchant("SHRUG_IT_OFF", "GOOPY")  # Defend-tagged
 assert can_enchant("SHRUG_IT_OFF", "NIMBLE") and not can_enchant("STRIKE_IRONCLAD", "NIMBLE")  # GainsBlock
@@ -3280,4 +3282,84 @@ for k in range(6):
 assert seen[0] == (True, 2, 2) and seen[1] == (False, 2, 0) and [s[1] for s in seen] == [2, 2, 2, 2, 2, 0], seen
 assert st == {"bone_tea": 0, "ember_tea": 0, "tea_of_discourtesy": 0}, st
 print("event cards and teas ok")
+# --- Act 2 events plan, Task 1: event cards, enchantments, relics, Foul Potion, the Mysterious Knight ---
+from .cards import CARDS as _C3, UPGRADABLE as _UP3, ENCHANTMENTS as _EN3, can_enchant as _ce3  # noqa: E402
+from .engine import MONSTERS as _M3, encounter_roster as _roster3  # noqa: E402
+from .potions import POTIONS as _P3, POTION_POOL as _PP3  # noqa: E402
+from .relics import EVENT_RELICS as _ER3, RELIC_POOL as _RP3  # noqa: E402
+c = solo(["SQUASH"]); e = c.enemies[0]; hp = e.hp
+c.play_card(0, 1); assert hp - e.hp == 10 and e.vulnerable == 2 and c.energy == 2, (hp - e.hp, e.vulnerable)
+c = solo(["SQUASH+"]); e = c.enemies[0]; hp = e.hp
+c.play_card(0, 1); assert hp - e.hp == 12 and e.vulnerable == 3
+c = solo(["EXTERMINATE"], encounter="NIBBITS_NORMAL"); hps = [x.hp for x in c.enemies]
+c.play_card(0); assert [a - x.hp for a, x in zip(hps, c.enemies)] == [12, 12] and c.energy == 2
+c = solo(["EXTERMINATE+"], encounter="NIBBITS_NORMAL"); hps = [x.hp for x in c.enemies]
+c.play_card(0); assert [a - x.hp for a, x in zip(hps, c.enemies)] == [16, 16]
+assert all(_C3[x].rarity == "Event" and x in _UP3 for x in ("SQUASH", "EXTERMINATE", "METAMORPHOSIS", "ENLIGHTENMENT"))
+c = solo(["METAMORPHOSIS"]); n = len(c.draw_pile)
+c.play_card(0); new = c.draw_pile[:n] and [x for x in c.draw_pile if base_id(x) != "DEFEND_IRONCLAD"]
+assert c.energy == 1 and c.exhaust_pile == ["METAMORPHOSIS"] and len(c.draw_pile) == n + 3, c.draw_pile
+assert all(_C3[base_id(x)].type == "Attack" and c.cost(x) == 0 for x in new), new
+c = solo(["METAMORPHOSIS+"]); c.play_card(0); assert len(c.draw_pile) == 10
+c = solo(["ENLIGHTENMENT", "BLUDGEON", "UPPERCUT", "STRIKE_IRONCLAD"])
+c.play_card(0); assert c.exhaust_pile == ["ENLIGHTENMENT"] and c.energy == 3
+assert [c.cost(x) for x in c.hand] == [1, 1, 1], [c.cost(x) for x in c.hand]
+c.play_card(0, 1); assert c.energy == 2  # Bludgeon for 1, then it's played: the turn's cost is spent
+c.player_hp = 999; c.draw_pile = list(c.hand) + ["STRIKE_IRONCLAD"] * 5; c.end_turn()
+assert len(c.hand) == 5
+assert all(c.cost(x) == _C3[base_id(x)].cost for x in c.hand), [(x, c.cost(x)) for x in c.hand]  # this turn only
+c = solo(["ENLIGHTENMENT+", "BLUDGEON"]); c.play_card(0); c.player_hp = 999
+c.end_turn(); b = [x for x in c.hand + c.draw_pile + c.discard_pile if base_id(x) == "BLUDGEON"]
+assert b and c.cost(b[0]) == 1  # upgraded: the rest of combat
+# Enchantments: Perfect Fit (top after a later reshuffle), Vigorous N (+N on its first play each combat), Corrupted (x1.5, 2 HP).
+assert {"PERFECT_FIT", "VIGOROUS", "CORRUPTED"} <= set(_EN3)
+assert _ce3("DEFEND_IRONCLAD", "PERFECT_FIT") and not _ce3("DEFEND_IRONCLAD", "VIGOROUS") and _ce3("STRIKE_IRONCLAD", "CORRUPTED")
+pf = E("DEFEND_IRONCLAD", "PERFECT_FIT", 1)
+c = solo(["STRIKE_IRONCLAD"]); c.draw_pile, c.discard_pile = [], ["STRIKE_IRONCLAD"] * 8 + [pf]
+c._shuffle(); assert c.draw_pile[-1] is pf, c.draw_pile
+for k in range(2):
+    c = SimCombat(rng=random.Random(k)); c.fight("MAWLER_NORMAL", [E("STRIKE_IRONCLAD", "VIGOROUS", 8)] + ["DEFEND_IRONCLAD"] * 4)
+    e = c.enemies[0]; i = next(j for j, x in enumerate(c.hand) if base_id(x) == "STRIKE_IRONCLAD"); hp = e.hp
+    c.play_card(i, 1); assert hp - e.hp == 14, hp - e.hp  # 6 + 8, again in a new combat
+    c.hand.append(c.discard_pile.pop()); hp = e.hp; c.play_card(len(c.hand) - 1, 1); assert hp - e.hp == 6
+c = solo([E("STRIKE_IRONCLAD", "CORRUPTED", 1)]); e = c.enemies[0]; hp, php = e.hp, c.player_hp
+c.play_card(0, 1); assert hp - e.hp == 9 and php - c.player_hp == 2, (hp - e.hp, php - c.player_hp)
+# Relics (Event rarity: never in a pool).
+new_r = {"POLLINOUS_CORE", "LOST_WISP", "DAUGHTER_OF_THE_WIND", "MR_STRUGGLES"}  # Bing Bong, the Mystery Ticket: run-level
+from .relics import COMBAT_RELICS as _CR3  # noqa: E402
+assert new_r <= _ER3 & _CR3 and not new_r & {r for ids in _RP3.values() for r in ids}
+c = rc("POLLINOUS_CORE", deck=["DEFEND_IRONCLAD"] * 40, state={}); sizes = [len(c.hand)]
+for _ in range(7):
+    c.player_hp = 999; c.end_turn(); sizes.append(len(c.hand))
+assert sizes == [5, 5, 5, 7, 5, 5, 5, 7], sizes
+assert rc("POLLINOUS_CORE", state={"pollinous": 3}).hand.__len__() == 7  # the count carries across combats
+c = rc("LOST_WISP", enc="NIBBITS_NORMAL"); c.hand = ["INFLAME"]; hps = [x.hp for x in c.enemies]
+c.play_card(0); assert [a - x.hp for a, x in zip(hps, c.enemies)] == [8, 8]
+c = rc("DAUGHTER_OF_THE_WIND"); c.hand, c.player_block = ["STRIKE_IRONCLAD", "DEFEND_IRONCLAD"], 0
+c.play_card(0, 1); assert c.player_block == 1; c.play_card(0); assert c.player_block == 6
+c = rc("MR_STRUGGLES", enc="NIBBITS_NORMAL", deck=["DEFEND_IRONCLAD"] * 20)
+lost = [x.max_hp - x.hp for x in c.enemies]; assert lost == [1, 1], lost
+c = rc("MR_STRUGGLES", enc="SHRINKER_BEETLE_WEAK", deck=["DEFEND_IRONCLAD"] * 20); e = c.enemies[0]
+assert e.max_hp - e.hp == 1; c.player_hp = 999; hp = e.hp; c.end_turn(); assert hp - e.hp == 2, hp - e.hp  # no block moves
+# Foul Potion: 12 to every enemy and to the player; Event rarity, never in a pool.
+assert _P3["FOUL_POTION"] == "all" and not any("FOUL_POTION" in v for v in _PP3.values())
+c = solo([], encounter="NIBBITS_NORMAL"); c.potions = ["FOUL_POTION", None, None]; hps = [x.hp for x in c.enemies]; php = c.player_hp
+c.player_block = 5; assert c.use_potion(0)["ok"]
+assert [a - x.hp for a, x in zip(hps, c.enemies)] == [12, 12] and php - c.player_hp == 7 and c.player_block == 0
+# The Mysterious Knight: Flail Knight (101 HP; Ram 15 first; War Chant +3, Flail 9x2, Ram) with 6 Strength and 6 Plating.
+assert _roster3("MYSTERIOUS_KNIGHT_EVENT", random.Random(0)) == ["MYSTERIOUS_KNIGHT"]
+k = _M3["MYSTERIOUS_KNIGHT"]; assert k.hp == (101, 101) and k.first == "RAM_MOVE"
+c = SimCombat(rng=random.Random(3)); c.fight("MYSTERIOUS_KNIGHT_EVENT", ["DEFEND_IRONCLAD"] * 20); e = c.enemies[0]
+assert e.strength == 6 and e.pw.get("PlatingPower") == 6 and e.move == "RAM_MOVE", (e.strength, e.pw, e.move)
+php = c.player_hp; c.player_block = 0; c.hand = []; c.end_turn(); assert php - c.player_hp == 21, php - c.player_hp
+moves = set()
+for k in range(30):
+    c = SimCombat(rng=random.Random(k)); c.fight("MYSTERIOUS_KNIGHT_EVENT", ["DEFEND_IRONCLAD"] * 20)
+    seen = []
+    for _ in range(6):
+        c.player_hp = 999; c.hand = []; c.end_turn(); seen.append(c.enemies[0].move)
+    moves |= set(seen)
+    assert all(not (a == b == "WAR_CHANT") for a, b in zip(seen, seen[1:])), seen
+assert moves == {"WAR_CHANT", "FLAIL_MOVE", "RAM_MOVE"}, moves
+print("act 2 event pieces ok")
 print("sim self-check ok")

@@ -13,7 +13,7 @@ POTIONS = {
     "COLORLESS_POTION": "self", "CURE_ALL": "self", "DEXTERITY_POTION": "self", "DISTILLED_CHAOS": "self",
     "DROPLET_OF_PRECOGNITION": "self", "DUPLICATOR": "self", "ENERGY_POTION": "self", "ENTROPIC_BREW": "self",
     "EXPLOSIVE_AMPOULE": "all", "FAIRY_IN_A_BOTTLE": "auto", "FIRE_POTION": "enemy", "FLEX_POTION": "self",
-    "FORTIFIER": "self", "FRUIT_JUICE": "self", "FYSH_OIL": "self", "GAMBLERS_BREW": "self",
+    "FORTIFIER": "self", "FOUL_POTION": "all", "FRUIT_JUICE": "self", "FYSH_OIL": "self", "GAMBLERS_BREW": "self",
     "GIGANTIFICATION_POTION": "self", "HEART_OF_IRON": "self", "LIQUID_BRONZE": "self", "LIQUID_MEMORIES": "self",
     "LUCKY_TONIC": "self", "MAZALETHS_GIFT": "self", "OROBIC_ACID": "self", "POTION_OF_BINDING": "all",
     "POWDERED_DEMISE": "enemy", "POWER_POTION": "self", "RADIANT_TINCTURE": "self", "REGEN_POTION": "self",
@@ -21,6 +21,8 @@ POTIONS = {
     "SOLDIERS_STEW": "self", "SPEED_POTION": "self", "STABLE_SERUM": "self", "STRENGTH_POTION": "self",
     "SWIFT_POTION": "self", "TOUCH_OF_INSANITY": "self", "VULNERABLE_POTION": "enemy", "WEAK_POTION": "enemy",
 }
+# Foul Potion (Potion Courier's, PotionRarity.Event: in no pool) is AnyTime, but out of combat only a merchant takes it
+# (Run.throw_foul), so it isn't in ANY_TIME.
 USABLE = POTIONS  # every potion has its effect (plan 2b); USABLE[p] == "auto" is never used by hand
 # PotionUsage.AnyTime (the rest are CombatOnly; Fairy in a Bottle is Automatic).
 ANY_TIME = frozenset({"BLOOD_POTION", "FRUIT_JUICE", "ENTROPIC_BREW"})
