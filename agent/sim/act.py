@@ -14,7 +14,7 @@ from .engine import ENCOUNTERS, HIVE_BOSSES, HIVE_ELITES, HIVE_NORMALS, HIVE_WEA
 from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS, Option, movable
 from .map import ActMap, Node, generate_map
 from .potions import ANY_TIME, POTION_CAP, POTION_POOL, POTION_SLOTS, USABLE, random_potion
-from .relics import IRONCLAD_RELICS, ancient_options, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
+from .relics import ANCIENT_RELICS, EVENT_RELICS, IRONCLAD_RELICS, UPON_PICKUP, ancient_options, NEOW_CURSE, NEOW_PAIRS, NEOW_POSITIVE, NOT_IN_SHOPS, RELIC_POOL, RELICS, relic_rarity
 
 STARTING_GOLD = 99  # Ironclad.StartingGold
 GOLD = {"Monster": (10, 20), "Elite": (35, 45), "Boss": (100, 100)}  # EncounterModel.Min/MaxGoldReward
@@ -126,19 +126,20 @@ def roll_upgrade(rng: random.Random, card: str, rarity: str, act: int) -> str:
 
 def offer(rng: random.Random, odds: RarityOdds, elite: bool = False, boss: bool = False,
           base: bool = False, act: int = 0, n: int = 3, rarity: str | None = None, colorless: str | None = None,
-          roll_up: bool = True, ctype: str | None = None) -> list[str]:
+          roll_up: bool = True, ctype: str | None = None, keep=None) -> list[str]:
     """CardFactory.CreateForReward: n cards, no repeats, each upgraded with RollForUpgrade's chance. base: not an encounter
     reward, offset untouched. rarity: Uniform odds, every card of that rarity (Glass Eye, Hefty Tablet); roll_up False is
     NoUpgradeRoll. A rolled rarity with no card left moves up (GetNextAllowedRarity), as colorless has no Commons.
-    ctype: only cards of that type (The Future of Potions)."""
+    ctype: only cards of that type (The Future of Potions). keep: only cards it accepts (Infested Automaton)."""
     out: list[str] = []
     for _ in range(n):
         r = rarity or (odds.roll_base(rng) if base else odds.roll(rng, elite, boss))
         seen = {base_id(c) for c in out}  # the game blacklists by base card
-        pool = [c for c in card_pool(r, colorless) if c not in seen and ctype in (None, CARDS[c].type)]
+        ok = lambda c: c not in seen and ctype in (None, CARDS[c].type) and (keep is None or keep(c))  # noqa: E731
+        pool = [c for c in card_pool(r, colorless) if ok(c)]
         while not pool:
             r = NEXT_RARITY[r]
-            pool = [c for c in card_pool(r, colorless) if c not in seen and ctype in (None, CARDS[c].type)]
+            pool = [c for c in card_pool(r, colorless) if ok(c)]
         card = rng.choice(pool)
         out.append(roll_upgrade(rng, card, r, act) if roll_up else card)
     return out
@@ -228,6 +229,10 @@ class UnknownOdds:
             elif t not in blacklist:
                 self.odds[t] += base
         return room
+
+
+# relic_state keys that aren't the relic's id in lower case (tradable relics only: the others are never removed)
+RELIC_STATE_KEYS = {"LIZARD_TAIL": ("lizard_used",), "VENERABLE_TEA_SET": ("tea_set",)}
 
 
 def roll_relic_rarity(rng: random.Random) -> str:
@@ -369,6 +374,7 @@ class Run:
         self.in_win = False  # inside win(): the card offers are encounter rewards (Lasting Candy)
         self.tooth: list[str] = []  # Pael's Tooth's stored cards
         self.shears_damage = 0  # Precarious Shears' Unpowered damage, due when its removal prompt closes
+        self.upgrade_damage = 0  # Spirit Grafter's Rejection: 10 HP, due when its upgrade prompt closes
         self.events = sorted(EVENT_ALLOWED)
         rng.shuffle(self.events)  # ActModel.GenerateRooms
         self.events_visited = 0  # RoomSet.eventsVisited
@@ -387,6 +393,7 @@ class Run:
         # card type or None), in order
         self.enchant_type: str | None = None  # the open enchant prompt's card type (Self Help Book)
         self.transform_to: str | None = None  # an open transform prompt's fixed result (Wood Carvings): Basic cards only
+        self.deck_tag: str | None = None  # an open remove prompt's tag (Amalgamator: "strike" / "defend"): Basic cards only
         self.grid: list[str] | None = None  # an open card grid (Brain Leech, Room Full of Cheese): cards left to pick from
         self.grid_picks = 0  # ... picks left
         self.grid_min = 0  # ... picks still needed before it can be closed (grid_done)
@@ -422,7 +429,9 @@ class Run:
             return can_enchant(c, self.enchant_offer[0]) and self.enchant_type in (None, CARDS[base_id(c)].type)
         if base_id(c) in ETERNAL or "Eternal" in keywords(c) or (kind.startswith("transform") and i in self._transformed):
             return False
-        if self.transform_to and CARDS[base_id(c)].rarity != "Basic":
+        if (self.transform_to or self.deck_tag) and CARDS[base_id(c)].rarity != "Basic":
+            return False
+        if self.deck_tag and not getattr(CARDS[base_id(c)], self.deck_tag):
             return False
         return not (kind in ("upgrade", "store") and c not in UPGRADABLE)
 
@@ -440,8 +449,11 @@ class Run:
         if self.deck_prompt[0] == "remove" and self.shears_damage:  # Precarious Shears, after its removals
             self.lose_hp(self.shears_damage)
             self.shears_damage = 0
+        if self.deck_prompt[0] == "upgrade" and self.upgrade_damage:  # Spirit Grafter's Rejection, after its upgrade
+            self.lose_hp(self.upgrade_damage)
+            self.upgrade_damage = 0
         self.deck_prompt = None
-        self.enchant_offer = self.enchant_type = self.transform_to = None
+        self.enchant_offer = self.enchant_type = self.transform_to = self.deck_tag = None
 
     def deck_done(self) -> None:
         """Close an enchant prompt that allows fewer picks (Gnarled Hammer, Kifuda: 0-3)."""
@@ -703,6 +715,37 @@ class Run:
             opts = [o(reward_cards=5, reward_picks=1), o(hp_loss=5, reward_cards=3, reward_picks=1, colorless=True)]
         elif event == "ROOM_FULL_OF_CHEESE":
             opts = [o(reward_cards=8, reward_picks=2, reward_rarity="COMMON"), o(hp_loss=14, relic="CHOSEN_CHEESE")]
+        elif event == "AMALGAMATOR":
+            opts = [o(prompt="remove", prompt_n=2, card="ULTIMATE_STRIKE"), o(prompt="remove", prompt_n=2, card="ULTIMATE_DEFEND")]
+        elif event == "INFESTED_AUTOMATON":  # the card is drawn when chosen
+            opts = [o(reward_type="Power"), o()]
+        elif event == "LOST_WISP":
+            opts = [o(card="DECAY", relic="LOST_WISP"), o(gold=60 + rng.randint(-15, 15))]
+        elif event == "RANWID_THE_ELDER":  # Rng.NextItem: a held potion, then a tradable relic (none: that option is locked)
+            held = [i for i, p in enumerate(self.potions) if p]
+            slot = rng.choice(held) if held else None
+            trade = [x for x in sorted(self.relics) if self.tradable(x)]  # ponytail: the game's list is in pickup order
+            lost = rng.choice(trade) if trade else None
+            opts = [o(available=slot is not None, trade_slot=slot, relic="BAG"), o(gold=-100, relic="BAG"),
+                    o(available=lost is not None, relic_lost=lost, relic="BAG", relic_n=2)]
+        elif event == "RELIC_TRADER":  # OwnedRelics: 3 tradable ones, StableShuffle'd; NewRelics: 3 pulled from the bag now
+            own = [x for x in sorted(self.relics) if self.tradable(x)]
+            rng.shuffle(own)
+            new = [self.bags.pull("player", roll_relic_rarity(rng)) for _ in range(3)] if own else []
+            opts = [o(relic_lost=a, relic=b) for a, b in zip(own[:3], new)] or [o()]
+        elif event == "BUGSLAYER":
+            opts = [o(card="EXTERMINATE"), o(card="SQUASH")]
+        elif event == "SPIRIT_GRAFTER":
+            opts = [o(heal=25, card="METAMORPHOSIS"), o(hp_loss=10, prompt="upgrade", prompt_n=1)]
+        elif event == "ZEN_WEAVER":  # Breathing Techniques adds 2 Enlightenment (the option shows the card once)
+            opts = [o(gold=-50, card="ENLIGHTENMENT"), o(available=gold >= 125, gold=-125, prompt="remove", prompt_n=1),
+                    o(available=gold >= 250, gold=-250, prompt="remove", prompt_n=2)]
+        elif event == "FIELD_OF_MAN_SIZED_HOLES":
+            opts = [o(prompt="remove", prompt_n=2, card="NORMALITY"),
+                    o(prompt="enchant", prompt_n=1, enchant="PERFECT_FIT", enchant_amount=1)]
+        elif event == "SYMBIOTE":
+            opts = [o(available=any(can_enchant(c, "CORRUPTED") for c in self.deck), prompt="enchant", prompt_n=1,
+                      enchant="CORRUPTED", enchant_amount=1), o(prompt="transform", prompt_n=1)]
         else:  # THE_FUTURE_OF_POTIONS: PotionToCardType, drawn for every held potion as the options are built
             held = [(i, p) for i, p in enumerate(self.potions) if p]
             rar = {i: FUTURE_RARITY[potion_rarity(p)] for i, p in held}
@@ -770,8 +813,18 @@ class Run:
             self.potions[opt.trade_slot] = None
             cards = self.offer(rarity=opt.reward_rarity, ctype=opt.reward_type, colorless=None, roll_up=False)
             self.pending.append(("cards", [upgrade(c) if c in UPGRADABLE else c for c in cards]))
+        elif event == "INFESTED_AUTOMATON":  # ForNonCombatWithDefaultOdds: base odds, NoUpgradeRoll; the Ironclad pool
+            keep = (lambda c: CARDS[c].type == "Power") if option == 0 else (lambda c: CARDS[c].cost == 0 and not CARDS[c].x_cost)
+            self.add_card(offer(self.rng, self.card_odds, base=True, act=self.act, n=1, roll_up=False, keep=keep)[0])
+        elif event == "SPIRIT_GRAFTER" and option == 1:  # upgrade first, then the damage
+            self.upgrade_damage = opt.hp_loss
+            self.pending.append(("deck", ("upgrade", opt.prompt_n)))
         else:
+            if event == "AMALGAMATOR":  # pending was empty, so this prompt is the next to open; closing it clears this
+                self.deck_tag = ("strike", "defend")[option]
             self._apply_option(event, opt)
+            if event == "ZEN_WEAVER" and option == 0:
+                self.add_card("ENLIGHTENMENT")
             if self.hp <= 0:
                 return
             # ForNonCombatWith*Odds set NoUpgradeRoll: no Act 2 upgrade roll on these cards.
@@ -820,8 +873,13 @@ class Run:
             self.lose_max_hp(-opt.max_hp)
         if opt.heal:
             self.heal(opt.heal)
+        if opt.trade_slot is not None:  # PotionCmd.Discard (Ranwid)
+            self.potions[opt.trade_slot] = None
+        if opt.relic_lost:  # RelicCmd.Remove (Ranwid, Relic Trader)
+            self.lose_relic(opt.relic_lost)
         if opt.relic == "BAG":
-            self.relic_from_bag("event")
+            for _ in range(opt.relic_n):
+                self.relic_from_bag("event")
         elif opt.relic:
             self.obtain(opt.relic, "event")
         if opt.prompt == "enchant":
@@ -1080,6 +1138,18 @@ class Run:
         if "THE_COURIER" in self.relics:
             s.potions[k] = roll_potions(self.rng)[0]
             s.potion_prices[k] = potion_price(self.rng, s.potions[k])
+
+    def tradable(self, relic: str) -> bool:
+        """RelicModel.IsTradable: not used up, no on-pickup effect, not Starter / Event / Ancient. (Melted and pet relics:
+        none are modeled; the starter relic isn't in self.relics.)"""
+        return (relic in RELICS and relic not in ANCIENT_RELICS and relic not in EVENT_RELICS and relic not in UPON_PICKUP
+                and not (relic == "LIZARD_TAIL" and self.relic_state.get("lizard_used")))
+
+    def lose_relic(self, relic: str) -> None:
+        """RelicCmd.Remove: the relic goes, with its saved counters."""
+        self.relics.discard(relic)
+        for k in RELIC_STATE_KEYS.get(relic, (relic.lower(),)):
+            self.relic_state.pop(k, None)
 
     def obtain(self, relic: str, source: str) -> None:
         self.relics.add(relic)

@@ -6,15 +6,19 @@ they use up a "?" room as an empty room and the odds of meeting a modeled one st
 """
 from typing import NamedTuple
 
-from .cards import CARDS, ETERNAL, base_id, keywords
+from .cards import CARDS, ETERNAL, base_id, can_enchant, keywords
 
 # The 5 first-modeled events keep their slots; the Act 1 events plan appends the other 16. The 6 shared ones (Brain Leech
 # to This or That) play in Act 2 too.
 MODELED_EVENTS = ("BYRDONIS_NEST", "JUNGLE_MAZE_ADVENTURE", "SLIPPERY_BRIDGE", "SUNKEN_STATUE", "THE_LEGENDS_WERE_TRUE",
                   "AROMA_OF_CHAOS", "DENSE_VEGETATION", "LUMINOUS_CHOIR", "MORPHIC_GROVE", "SAPPHIRE_SEED", "TABLET_OF_TRUTH",
                   "UNREST_SITE", "WELLSPRING", "WHISPERING_HOLLOW", "WOOD_CARVINGS",
-                  "BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "TEA_MASTER", "THE_FUTURE_OF_POTIONS", "THIS_OR_THAT")
-EVENT_OPTIONS = 3  # Self Help Book, Tea Master, Wood Carvings and The Future of Potions offer three
+                  "BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "TEA_MASTER", "THE_FUTURE_OF_POTIONS", "THIS_OR_THAT",
+                  # The Act 2 events plan: Act 2 only (HIVE_EVENT_ALLOWED)
+                  "AMALGAMATOR", "INFESTED_AUTOMATON", "LOST_WISP", "RANWID_THE_ELDER", "RELIC_TRADER", "BUGSLAYER",
+                  "SPIRIT_GRAFTER", "ZEN_WEAVER", "FIELD_OF_MAN_SIZED_HOLES", "SYMBIOTE")
+ACT1_EVENTS = MODELED_EVENTS[:21]
+EVENT_OPTIONS = 4  # Welcome to Wongos offers four
 
 
 class Option(NamedTuple):
@@ -40,6 +44,10 @@ class Option(NamedTuple):
     trade_slot: int | None = None  # the potion slot traded away
     fight: bool = False
     kills: bool = False
+    relic_lost: str | None = None  # a relic given away (Ranwid, Relic Trader)
+    relic_n: int = 1               # how many of `relic` (Ranwid's Relic: 2 bag relics)
+    downgrade: int = 0             # random upgraded cards downgraded (Wongos' Leave)
+    potion: str | None = None      # the potion `potions` offers, when known (Foul Potion)
 
 
 def movable(card: str) -> bool:
@@ -77,18 +85,26 @@ EVENT_ALLOWED = {
     "THIS_OR_THAT": _always,
 }
 
-# Act 2's pool: Hive.AllEvents + the shared events allowed there. Only Slippery Bridge is modeled; the rest are empty
-# rooms, as in Act 1. ponytail: IsAllowed conditions that need unmodeled state (Ranwid's relics, Fake Merchant,
-# Amalgamator's Strikes and Defends, Field of Holes' enchantable cards) count as always true.
+def _amalgam(card) -> bool:
+    """Amalgamator.IsValid: a removable Basic card."""
+    return CARDS[base_id(card)].rarity == "Basic" and movable(card)
+
+
+# Act 2's pool: Hive.AllEvents + the shared events allowed there. Unmodeled ones (Colorful Philosophers, Crystal Sphere, Fake
+# Merchant) are empty rooms, as in Act 1. ponytail: Fake Merchant's IsAllowed needs unmodeled state, so it counts as true.
 HIVE_EVENT_ALLOWED = {
-    "AMALGAMATOR": _always, "BUGSLAYER": _always, "COLORFUL_PHILOSOPHERS": _always,
+    "AMALGAMATOR": lambda run: all(sum(getattr(CARDS[base_id(c)], tag) and _amalgam(c) for c in run.deck) >= 2
+                                   for tag in ("strike", "defend")),
+    "BUGSLAYER": _always, "COLORFUL_PHILOSOPHERS": _always,
     "COLOSSAL_FLOWER": lambda run: run.hp >= 19,
-    "FIELD_OF_MAN_SIZED_HOLES": _always, "INFESTED_AUTOMATON": _always, "LOST_WISP": _always, "SPIRIT_GRAFTER": _always,
-    "THE_LANTERN_KEY": _always, "ZEN_WEAVER": _always,
+    "FIELD_OF_MAN_SIZED_HOLES": lambda run: any(can_enchant(c, "PERFECT_FIT") for c in run.deck),
+    "INFESTED_AUTOMATON": _always, "LOST_WISP": _always, "SPIRIT_GRAFTER": _always,
+    "THE_LANTERN_KEY": _always, "ZEN_WEAVER": lambda run: run.gold >= 125,
     "BRAIN_LEECH": _always,
     "CRYSTAL_SPHERE": lambda run: run.gold >= 100,
-    "DOLL_ROOM": _always, "FAKE_MERCHANT": _always, "POTION_COURIER": _always, "RANWID_THE_ELDER": _always,
-    "RELIC_TRADER": lambda run: len(run.relics) >= 5,
+    "DOLL_ROOM": _always, "FAKE_MERCHANT": _always, "POTION_COURIER": _always,
+    "RANWID_THE_ELDER": lambda run: run.gold >= 100 and any(run.potions) and any(map(run.tradable, run.relics)),
+    "RELIC_TRADER": lambda run: sum(map(run.tradable, run.relics)) >= 5,
     "ROOM_FULL_OF_CHEESE": _always, "SELF_HELP_BOOK": _always,
     "SLIPPERY_BRIDGE": lambda run: bool(run.deck),
     "STONE_OF_ALL_TIME": lambda run: any(run.potions),

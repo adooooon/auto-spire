@@ -462,7 +462,7 @@ def ev(name, **kw):
     return r
 
 
-assert len(EVENT_ALLOWED) == 21 and set(MODELED_EVENTS) <= set(EVENT_ALLOWED)
+assert len(EVENT_ALLOWED) == 21 and set(MODELED_EVENTS[:21]) <= set(EVENT_ALLOWED)  # the rest are Act 2 only
 assert sorted(Run(random.Random(1)).events) == sorted(EVENT_ALLOWED)
 assert Run(random.Random(1)).events != Run(random.Random(2)).events
 
@@ -599,7 +599,7 @@ assert not EVENT_ALLOWED["UNREST_SITE"](type("R", (), {"hp": 57, "max_hp": 80}))
 
 # Unmodeled events are empty rooms that still use up the pool.
 r = Run(random.Random(5))
-r.start_event("AMALGAMATOR")  # Act 2's own events stay empty rooms
+r.start_event("CRYSTAL_SPHERE")  # unmodeled (the Act 2 events plan left it out)
 assert r.event is None
 print("event checks ok")
 
@@ -1582,7 +1582,7 @@ assert [e.move for e in c.enemies] == ["NASTY_BITE_MOVE", "WRIGGLE_MOVE"] * 2, [
 # Review Focus 3: the 6 shared events play in Act 2; Tea Master is allowed there. Their cards never roll an upgrade in either act
 # (ForNonCombatWith*Odds set NoUpgradeRoll): Brain Leech's grid and Rip's reward, Room Full of Cheese's grid.
 SHARED = ("BRAIN_LEECH", "ROOM_FULL_OF_CHEESE", "SELF_HELP_BOOK", "TEA_MASTER", "THE_FUTURE_OF_POTIONS", "THIS_OR_THAT")
-assert set(SHARED) <= set(_HEA) and set(SHARED) <= set(_ME) and len(_ME) == 21 and _ME[:5] == (
+assert set(SHARED) <= set(_HEA) and set(SHARED) <= set(_ME[:21]) and _ME[:5] == (
     "BYRDONIS_NEST", "JUNGLE_MAZE_ADVENTURE", "SLIPPERY_BRIDGE", "SUNKEN_STATUE", "THE_LEGENDS_WERE_TRUE")
 ups = {0: 0, 1: 0}
 for s in range(40):
@@ -1611,3 +1611,177 @@ r.relics.add("TINY_MAILBOX")
 r.choose_event(1)
 assert [k for k, _ in r.pending] == ["potion", "potion", "fight"], r.pending
 print("act 1 events task 3 ok")
+
+
+# --- Act 2 events plan, Task 2: Option fields and 10 single-page events ---
+from sim.cards import COMMONS as _CO2, RARES as _RA2, UNCOMMONS as _UN2, enchantment as _enc2  # noqa: E402
+from sim.events import ACT1_EVENTS as _A1E, EVENT_OPTIONS as _EO2  # noqa: E402
+
+assert _A1E == _ME[:21] and _EO2 == 4 and _ME[21:31] == (
+    "AMALGAMATOR", "INFESTED_AUTOMATON", "LOST_WISP", "RANWID_THE_ELDER", "RELIC_TRADER", "BUGSLAYER", "SPIRIT_GRAFTER",
+    "ZEN_WEAVER", "FIELD_OF_MAN_SIZED_HOLES", "SYMBIOTE")
+assert Option()._fields[-4:] == ("relic_lost", "relic_n", "downgrade", "potion") and Option().relic_n == 1
+
+
+def _ev2(name, seed=7, **kw):
+    r = _Run(random.Random(seed))
+    r.next_act()
+    r.gold = 300
+    for k, v in kw.items():
+        setattr(r, k, type(v)(v) if isinstance(v, (list, set, dict)) else v)  # a copy: options mutate them
+    r.start_event(name)
+    assert r.event == name
+    return r
+
+
+def _allowed2(name, **kw):
+    r = _Run(random.Random(7))
+    r.next_act()
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return _HEA[name](r)
+
+
+TRADE = {"ANCHOR", "VAJRA", "PEN_NIB", "NUNCHAKU", "BOOK_OF_FIVE_RINGS", "BAG_OF_MARBLES"}
+assert all(_Run(random.Random(1)).tradable(x) for x in TRADE)
+assert not any(_Run(random.Random(1)).tradable(x) for x in ("WAR_PAINT", "EMBER_TEA", "LOST_WISP", "NEOWS_TORMENT", "POTION_BELT"))
+r = _Run(random.Random(1)); r.relic_state["lizard_used"] = 1
+assert not r.tradable("LIZARD_TAIL") and _Run(random.Random(1)).tradable("LIZARD_TAIL")  # IsUsedUp
+
+# Amalgamator: remove 2 removable Basic Strikes (Defends) for Ultimate Strike (Defend).
+for opt, tag, card in ((0, "STRIKE_IRONCLAD", "ULTIMATE_STRIKE"), (1, "DEFEND_IRONCLAD", "ULTIMATE_DEFEND")):
+    r = _ev2("AMALGAMATOR")
+    r.deck.append(_TEZ)
+    n = sum(_bid(c) == tag for c in r.deck)
+    r.choose_event(opt)
+    assert r.next_reward() == ("deck", ("remove", 2)) and r.deck_choices() == [tag]
+    r.deck_pick(tag); r.deck_pick(tag)
+    assert r.deck_prompt is None and r.next_reward() is None and r.deck[-1] == card
+    assert sum(_bid(c) == tag for c in r.deck) == n - 2 and _TEZ in r.deck
+deck1 = ["STRIKE_IRONCLAD", _TEZ] + ["DEFEND_IRONCLAD"] * 4
+assert not _allowed2("AMALGAMATOR", deck=deck1) and _allowed2("AMALGAMATOR", deck=deck1 + ["STRIKE_IRONCLAD+"])
+
+# Infested Automaton: a random Ironclad Power, or a random 0-cost (not X) Ironclad card; no upgrade roll.
+ironclad = set(_CO2) | set(_UN2) | set(_RA2)
+for s in range(40):
+    r = _ev2("INFESTED_AUTOMATON", s); r.choose_event(0)
+    c = r.deck[-1]
+    assert c in ironclad and _CD[c].type == "Power", c
+    r = _ev2("INFESTED_AUTOMATON", s); r.choose_event(1)
+    c = r.deck[-1]
+    assert c in ironclad and _CD[c].cost == 0 and not _CD[c].x_cost, c
+
+# Lost Wisp: Decay and the relic, or 60 +- 15 gold.
+assert {_ev2("LOST_WISP", s).event_opts[1].gold for s in range(300)} == set(range(45, 76))
+r = _ev2("LOST_WISP"); r.choose_event(0)
+assert r.deck[-1] == "DECAY" and "LOST_WISP" in r.relics
+r = _ev2("LOST_WISP", gold=0); g = r.event_opts[1].gold; r.choose_event(1)
+assert r.gold == g
+
+# Ranwid the Elder: a named potion for a bag relic, 100 gold for one, a named tradable relic for two.
+pots = [None, "FIRE_POTION", "BLOCK_POTION"]
+r = _ev2("RANWID_THE_ELDER", potions=pots, relics={"ANCHOR", "WAR_PAINT"}, gold=150)
+o = r.event_opts
+assert o[0].trade_slot in (1, 2) and o[0].relic == "BAG" and o[1].gold == -100 and o[1].relic == "BAG"
+assert o[2].relic_lost == "ANCHOR" and o[2].relic == "BAG" and o[2].relic_n == 2
+slot = o[0].trade_slot; r.choose_event(0)
+assert r.potions[slot] is None and sum(map(bool, r.potions)) == 1 and len(r.relics) == 3
+r = _ev2("RANWID_THE_ELDER", potions=pots, relics={"ANCHOR", "WAR_PAINT"}, gold=150); r.choose_event(1)
+assert r.gold == 50 and len(r.relics) == 3
+r = _ev2("RANWID_THE_ELDER", potions=pots, relics={"ANCHOR", "WAR_PAINT"}, gold=150); r.choose_event(2)
+assert "ANCHOR" not in r.relics and "WAR_PAINT" in r.relics and len(r.relics) == 3
+assert {_ev2("RANWID_THE_ELDER", s, potions=pots, relics=set(TRADE)).event_opts[2].relic_lost for s in range(60)} == TRADE
+assert {_ev2("RANWID_THE_ELDER", s, potions=pots, relics=set(TRADE)).event_opts[0].trade_slot for s in range(60)} == {1, 2}
+assert _allowed2("RANWID_THE_ELDER", gold=100, potions=pots, relics={"ANCHOR"})
+assert not _allowed2("RANWID_THE_ELDER", gold=99, potions=pots, relics={"ANCHOR"})
+assert not _allowed2("RANWID_THE_ELDER", gold=100, potions=[None] * 3, relics={"ANCHOR"})
+assert not _allowed2("RANWID_THE_ELDER", gold=100, potions=pots, relics={"WAR_PAINT", "EMBER_TEA"})
+r = _ev2("RANWID_THE_ELDER", potions=[None] * 3, relics={"WAR_PAINT"})  # event practice can start it anyway: both locked
+assert [x.available for x in r.event_opts] == [False, True, False]
+# Review Focus 2: a relic given away takes its saved state with it (Venerable Tea Set's charge, Book of Five Rings' count).
+r = _ev2("RANWID_THE_ELDER", potions=pots, relics={"VENERABLE_TEA_SET", "WAR_PAINT"}, relic_state={"tea_set": 1})
+m = r.max_hp; r.choose_event(2)
+assert "VENERABLE_TEA_SET" not in r.relics and "tea_set" not in r.relic_state and r.max_hp >= m
+r = _Run(random.Random(1)); r.obtain("BOOK_OF_FIVE_RINGS", "test"); r.relic_state["book_of_five_rings"] = 3
+r.lose_relic("BOOK_OF_FIVE_RINGS")
+assert "BOOK_OF_FIVE_RINGS" not in r.relics and r.relic_state == {}
+
+# Relic Trader: 3 trades of 3 distinct named tradable relics for 3 named bag relics, pulled when the event starts.
+own = set(TRADE) | {"WAR_PAINT"}
+r = _ev2("RELIC_TRADER", relics=set(own))
+o = r.event_opts
+lost, new = [x.relic_lost for x in o], [x.relic for x in o]
+assert len(o) == 3 and len(set(lost)) == 3 and set(lost) <= TRADE and len(set(new)) == 3 and not set(new) & own and "BAG" not in new
+assert all(x not in r.bags.bags["player"][rr] for x in new for rr in r.bags.bags["player"])  # out of the bag already
+r.choose_event(1)
+assert r.relics == own - {lost[1]} | {new[1]} and r.event is None
+assert _allowed2("RELIC_TRADER", relics=set(list(TRADE)[:5]) | {"WAR_PAINT"})
+assert not _allowed2("RELIC_TRADER", relics=set(list(TRADE)[:4]) | {"WAR_PAINT", "EMBER_TEA", "POTION_BELT"})
+
+# Bugslayer: Exterminate or Squash.
+for i, c in enumerate(("EXTERMINATE", "SQUASH")):
+    r = _ev2("BUGSLAYER"); r.choose_event(i)
+    assert r.deck[-1] == c
+
+# Spirit Grafter: heal 25 and Metamorphosis, or upgrade 1 and then 10 HP.
+r = _ev2("SPIRIT_GRAFTER", hp=40); r.choose_event(0)
+assert r.hp == 65 and r.deck[-1] == "METAMORPHOSIS"
+r = _ev2("SPIRIT_GRAFTER", hp=40); r.choose_event(1)
+assert r.hp == 40 and r.next_reward() == ("deck", ("upgrade", 1)) and r.hp == 40
+r.deck_pick("BASH")
+assert r.hp == 30 and "BASH+" in r.deck and r.deck_prompt is None
+r = _ev2("SPIRIT_GRAFTER", hp=8, deck=["BASH+"]); r.choose_event(1)  # nothing to upgrade: the 10 HP still lands
+assert r.next_reward() is None and r.hp == 0
+
+# Zen Weaver: 50 for 2 Enlightenment, remove 1 for 125, remove 2 for 250 (locked under 250).
+r = _ev2("ZEN_WEAVER", gold=300); n = len(r.deck); r.choose_event(0)
+assert r.gold == 250 and r.deck[-2:] == ["ENLIGHTENMENT"] * 2 and len(r.deck) == n + 2
+r = _ev2("ZEN_WEAVER", gold=300); r.choose_event(1)
+assert r.next_reward() == ("deck", ("remove", 1)) and r.gold == 175
+r = _ev2("ZEN_WEAVER", gold=300); r.choose_event(2)
+assert r.next_reward() == ("deck", ("remove", 2)) and r.gold == 50
+assert [x.available for x in _ev2("ZEN_WEAVER", gold=249).event_opts] == [True, True, False]
+assert _allowed2("ZEN_WEAVER", gold=125) and not _allowed2("ZEN_WEAVER", gold=124)
+
+# Field of Man-Sized Holes: remove 2 and Normality, or Perfect Fit on 1.
+r = _ev2("FIELD_OF_MAN_SIZED_HOLES"); n = len(r.deck); r.choose_event(0)
+assert r.next_reward() == ("deck", ("remove", 2)) and "NORMALITY" not in r.deck
+r.deck_pick("STRIKE_IRONCLAD"); r.deck_pick("STRIKE_IRONCLAD")
+assert r.next_reward() is None and r.deck[-1] == "NORMALITY" and len(r.deck) == n - 1
+r = _ev2("FIELD_OF_MAN_SIZED_HOLES"); r.choose_event(1)
+assert r.next_reward() == ("deck", ("enchant", 1)) and r.enchant_offer == ("PERFECT_FIT", 1)
+r.deck_pick("BASH")
+assert any(_bid(c) == "BASH" and (_enc2(c) or ("",))[0] == "PERFECT_FIT" for c in r.deck)
+assert not _allowed2("FIELD_OF_MAN_SIZED_HOLES", deck=["DECAY", _TEZ]) and _allowed2("FIELD_OF_MAN_SIZED_HOLES", deck=["DECAY", "BASH"])
+
+# Symbiote: Corrupted on an Attack (locked with none that can take it), or transform 1.
+r = _ev2("SYMBIOTE"); r.choose_event(0)
+assert r.next_reward() == ("deck", ("enchant", 1)) and r.enchant_offer == ("CORRUPTED", 1)
+assert set(r.deck_choices()) == {"STRIKE_IRONCLAD", "BASH"}
+assert [x.available for x in _ev2("SYMBIOTE", deck=["DEFEND_IRONCLAD", "DECAY"]).event_opts] == [False, True]
+r = _ev2("SYMBIOTE"); r.choose_event(1)
+assert r.next_reward() == ("deck", ("transform", 1))
+
+# Every new event: what each option says is what choosing it does (gold, HP, max HP, relics in and out, the card added).
+NEW2 = _ME[21:31]
+for name in NEW2:
+    for s in range(6):
+        probe = _ev2(name, s, potions=pots, relics=set(own), hp=50)
+        for i, o in enumerate(probe.event_opts):
+            if not o.available:
+                continue
+            r = _ev2(name, s, potions=pots, relics=set(own), hp=50)
+            before = (r.gold, r.hp, r.max_hp, set(r.relics), len(r.deck))
+            r.choose_event(i)
+            _drain(r)
+            if not o.prompt and not o.relic:  # a relic can pay out (Old Coin) or heal (Lee's Waffle)
+                assert r.gold - before[0] == int(o.gold), (name, i)
+            if not o.heal and o.max_hp == 0 and not o.relic:
+                assert before[1] - r.hp == o.hp_loss, (name, i, before[1], r.hp)
+            assert r.max_hp - before[2] == o.max_hp or o.relic, (name, i)
+            assert (o.relic_lost is None) == (r.relics >= before[3]) and (o.relic_lost is None or o.relic_lost not in r.relics), (name, i)
+            gained = r.relics - before[3]
+            assert len(gained) == (o.relic_n if o.relic else 0), (name, i, gained)
+            assert o.relic in ("BAG", None) or gained == {o.relic}, (name, i)
+            assert o.card is None or o.card in r.deck, (name, i)
+print("act 2 events task 2 ok")

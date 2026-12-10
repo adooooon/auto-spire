@@ -110,6 +110,9 @@ COMBAT_RELICS = frozenset({
     "BIIIG_HUG", "PETRIFIED_TOAD", "GAMBLING_CHIP", "TOOLBOX", "RAZOR_TOOTH", "PHILOSOPHERS_STONE", "VELVET_CHOKER",
     "POLLINOUS_CORE", "LOST_WISP", "DAUGHTER_OF_THE_WIND", "MR_STRUGGLES",  # Act 2 events
 })
+# RelicModel.IsTradable is false for these (HasUponPickupEffect), besides Starter / Event / Ancient ones and used-up ones.
+UPON_PICKUP = frozenset({"CAULDRON", "DOLLYS_MIRROR", "GNARLED_HAMMER", "KIFUDA", "LEES_WAFFLE", "MANGO", "OLD_COIN", "ORRERY",
+                         "PEAR", "POTION_BELT", "PUNCH_DAGGER", "ROYAL_STAMP", "STRAWBERRY", "WAR_PAINT", "WHETSTONE"})
 UPGRADE_RELICS = frozenset({"WAR_PAINT", "WHETSTONE", "MINIATURE_CANNON", "STONE_CRACKER", "BELLOWS", "FROZEN_EGG", "MOLTEN_EGG", "TOXIC_EGG", "GIRYA", "SHOVEL", "LAVA_LAMP"})
 # ^ the relics the card-upgrades plan modeled (upgrades, Lift, Dig)
 RELICS = (frozenset(r for ids in RELIC_POOL.values() for r in ids) | ANCIENT_RELICS | EVENT_RELICS) - INERT_RELICS
