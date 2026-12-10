@@ -7,9 +7,12 @@ from env import ENCHANT_FEATURES, MAX_HAND
 from sim.cards import ENCHANTMENTS
 # g4 (the r2c pair: 4201 inputs, 470 actions) + the 10 enchantment relics + the per-hand-slot enchantment block (plan 2026-11-28-enchantments)
 # = g5 (4351, 470); + 4 event card ids in every card one-hot (10 hand slots, 3 piles, 3 generated options, a draw prompt) and the
-# discard / draw actions, + 4 event relics (plan 2026-11-29-act1-events).
+# discard / draw actions, + 4 event relics (plan 2026-11-29-act1-events) = g6 (4423, 478; the r3 pair). Act 2 events: + 4 card ids
+# again, + 6 relics, + Foul Potion in each of the 10 potion slots, + the Mysterious Knight per enemy, + 3 enchantments per hand slot.
 from env import GENERATED_OPTIONS as _GO, MAX_HAND as _MH  # noqa: E402
-assert ENCHANT_FEATURES == MAX_HAND * (len(ENCHANTMENTS) + 1) and COMBAT_OBS == 4351 + 4 * (_MH + 3 + _GO + 1) + 4 and COMBAT_ACTIONS == 470 + 2 * 4
+from sim.potions import POTION_CAP as _PC  # noqa: E402
+assert ENCHANT_FEATURES == MAX_HAND * (len(ENCHANTMENTS) + 1) and COMBAT_ACTIONS == 478 + 2 * 4
+assert COMBAT_OBS == 4423 + 4 * (_MH + 3 + _GO + 1) + 6 + _PC + MAX_ENEMIES + 3 * _MH
 from env import CHOICE_FEATURES, RELIC_2C_FEATURES, POTION_FEATURES, POTION_PROMPT_FEATURES, PROMPT_FEATURES, RELIC_FEATURES, UPGRADE_FEATURES
 POT0 = COMBAT_OBS - POTION_PROMPT_FEATURES - PROMPT_FEATURES - UPGRADE_FEATURES - CHOICE_FEATURES - RELIC_FEATURES - RELIC_2C_FEATURES - ENCHANT_FEATURES  # where the relic block starts
 from sim.engine import SimClient, SimLoopError
@@ -77,9 +80,9 @@ from run_env import SHOP_RELIC, potion_take_action, drink_action, POTION_TAKE_2,
 
 from sim.act import SHOP_RELICS as _SR  # noqa: E402
 from run_env import ANCIENT, ANCIENT_OBS  # noqa: E402
-from run_env import ENCHANT_OBS, EVENT2_OBS  # noqa: E402
-_EO = ENCHANT_OBS + EVENT2_OBS  # everything after the Ancient block (the end-relative offsets below)
-assert N_ACTIONS == 339 + 2 * 19 + 17 + 2 + 2 * 4 + 1 and OBS_DIM - ANCIENT_OBS - _EO == 2067 + 324 + COLORLESS_OBS + 8 * 19 + 8 * 4 + 9 + (len(RELIC_IDS) - 108) * (1 + _SR) == 2067 + 324 + 2 * (len(CARD_INDEX) + 3) + 8 * (19 + 4) + 9 + (len(RELIC_IDS) - 108) * (1 + _SR)  # Act 1 events: +4 card ids (2 actions, 8 obs + 2 colorless each), +4 relics, EVENT_3. plan 2c task 1: +19 card ids (2 actions, 8 obs + 2 colorless each), +1 potion id (9 obs). Before that: plan 2b task 4: +5 status card ids: +10 actions, +40 obs (329 / 2027 before). 48 potion ids (was 12): +36 per one-hot, 9 of them in the run obs (3 slots, drop, 3 shop, 2 belt slots), 5 in the combat. colorless shop slots: +2 actions, 2 x (card one-hot + price, affordable, upgraded) obs. +53 colorless card ids (was 221 / 1603). Act 2: 3 more bosses, an act flag, 2 more card ids; Armaments adds 1 action, 7 obs;  11 relics modeled in Task 4: +11 relic obs in the combat env, +44 in the run env; rest: 3 + 90 actions, 5 + 90 + 5 obs
+from run_env import ENCHANT_OBS, EVENT2_OBS, EVENT3_OBS  # noqa: E402
+_EO = ENCHANT_OBS + EVENT2_OBS + EVENT3_OBS  # everything after the Ancient block (the end-relative offsets below)
+assert N_ACTIONS == 339 + 2 * 19 + 17 + 2 + 2 * 4 + 1 + 2 * 4 + 2 and OBS_DIM - ANCIENT_OBS - _EO == 2067 + 324 + COLORLESS_OBS + 8 * (19 + 4 + 4) + 9 * 2 + (len(RELIC_IDS) - 108) * (1 + _SR) == 2067 + 324 + 2 * (len(CARD_INDEX) + 3) + 8 * (19 + 4 + 4) + 9 * 2 + (len(RELIC_IDS) - 108) * (1 + _SR)  # Act 2 events: +4 card ids (2 actions, 8 obs + 2 colorless each), +6 relics, +1 potion id (9 obs), EVENT_4, SHOP_THROW. Act 1 events: +4 card ids (2 actions, 8 obs + 2 colorless each), +4 relics, EVENT_3. plan 2c task 1: +19 card ids (2 actions, 8 obs + 2 colorless each), +1 potion id (9 obs). Before that: plan 2b task 4: +5 status card ids: +10 actions, +40 obs (329 / 2027 before). 48 potion ids (was 12): +36 per one-hot, 9 of them in the run obs (3 slots, drop, 3 shop, 2 belt slots), 5 in the combat. colorless shop slots: +2 actions, 2 x (card one-hot + price, affordable, upgraded) obs. +53 colorless card ids (was 221 / 1603). Act 2: 3 more bosses, an act flag, 2 more card ids; Armaments adds 1 action, 7 obs;  11 relics modeled in Task 4: +11 relic obs in the combat env, +44 in the run env; rest: 3 + 90 actions, 5 + 90 + 5 obs
 
 # Smoke: random run decisions + random combat. Masks never empty, obs in bounds, every run ends. Review Focus 5 (Act 1 events):
 # with event practice on, every newly modeled event comes up, and none of its states (grids, prompts, fights) lacks a legal action.
@@ -196,7 +199,7 @@ from sim.potions import POTION_IDS
 
 cenv = STS2CombatEnv(encounter="NIBBITS_WEAK", client=SimClient(seed=1), heal=False, episodes_per_restart=10**9)
 cenv._episode_count = 1
-assert cenv.action_space.n == COMBAT_ACTIONS == 402 + 2 * (19 + 4) + 5 * MAX_ENEMIES and COMBAT_OBS == 3559 + (19 + 4) * 17 + 6 + (len(RELIC_IDS) - 108) + 2 + 1 + 5 * len(POTION_IDS) + ENCHANT_FEATURES  # + 4: the Act 1 events' cards
+assert cenv.action_space.n == COMBAT_ACTIONS == 402 + 2 * (19 + 4 + 4) + 5 * MAX_ENEMIES and COMBAT_OBS == 3559 + (19 + 4 + 4) * 17 + 6 + (len(RELIC_IDS) - 108) + 2 + 1 + 5 * len(POTION_IDS) + 5 + MAX_ENEMIES + ENCHANT_FEATURES  # + 4: the Act 1 events' cards; + 4, Foul Potion in slots 0-4, the knight: Act 2 events
 # Review focus 1: live play (no potionSlots in /combat) never offers a potion.
 cenv._combat = {"player": {"hand": []}, "enemies": [{"isAlive": True, "combatId": 1}, {"isAlive": True, "combatId": 2}]}
 assert not cenv.action_masks()[POTION_ACTION:].any()
@@ -446,12 +449,13 @@ print("run env checks ok")
 from run_env import ENCHANT_DONE, EVENT, EVENT_3, EVENT_OBS, OPTION_FEATURES, PATH, REST, event_action
 E0 = (OBS_DIM - _EO - ANCIENT_OBS - COLORLESS_OBS) - UPGRADE_OBS - 1 - EVENT_OBS  # where the event block starts
 from sim.cards import base_id
-from sim.events import MODELED_EVENTS
+from sim.events import ACT1_EVENTS
 from sim.potions import POTION_POOL
-N0 = OBS_DIM - EVENT2_OBS  # the Act 1 events' block (plan 2026-11-29-act1-events)
-G0 = N0 + len(MODELED_EVENTS) + 3 * OPTION_FEATURES + 2  # its grid flag
+N0 = OBS_DIM - EVENT3_OBS - EVENT2_OBS  # the Act 1 events' block (plan 2026-11-29-act1-events)
+N1 = OBS_DIM - EVENT3_OBS  # the Act 2 events' block (plan 2026-12-10-act2-events)
+G0 = N0 + len(ACT1_EVENTS) + 3 * OPTION_FEATURES + 2  # its grid flag
 
-assert REST == EVENT + 2 == 186 + 19 + 4 and EVENT_3 == N_ACTIONS - 1 and EVENT_OBS == 1 + 5 + 6 + len(CARD_INDEX)
+assert REST == EVENT + 2 == 186 + 19 + 4 + 4 and EVENT_3 == N_ACTIONS - 3 and EVENT_OBS == 1 + 5 + 6 + len(CARD_INDEX)
 renv = RunPolicyEnv()
 obs, _ = renv.reset(seed=11)
 assert not obs[E0:E0 + EVENT_OBS].any() and not obs[N0:].any()  # all zero off an event, so a grown model sees what it knew
@@ -475,7 +479,7 @@ def enter_event(env, name, gold=200, hp=40):
 
 # Every modeled event: the old inputs (flag, the old 5-event one-hot, the first 2 options' HP loss / gold / max HP) are filled
 # truthfully, the new block holds its one-hot and its 3 option slots, and the mask is exactly the available options.
-for name in MODELED_EVENTS:
+for name in ACT1_EVENTS:
     renv.reset(seed=11)
     renv.run.deck.append("ANGER")
     enter_event(renv, name)
@@ -483,13 +487,13 @@ for name in MODELED_EVENTS:
     opts, m, o = renv.run.event_opts, renv.action_masks(), renv._obs()
     assert [m[event_action(i)] for i in range(len(opts))] == [x.available for x in opts] and m.sum() == sum(x.available for x in opts), name
     tail = o[E0:E0 + EVENT_OBS]
-    assert tail[0] == 1 and tail[1:6].tolist() == [float(name == e) for e in MODELED_EVENTS[:5]], name
+    assert tail[0] == 1 and tail[1:6].tolist() == [float(name == e) for e in ACT1_EVENTS[:5]], name
     for i, x in enumerate(opts[:2]):
         assert np.allclose(tail[6 + 3 * i:9 + 3 * i], np.clip([x.hp_loss / 80, x.gold / 100, x.max_hp / 80], -1, 10)), (name, i)
-    new = o[N0:]
-    assert new[MODELED_EVENTS.index(name)] == 1 and new[:len(MODELED_EVENTS)].sum() == 1, name
+    new = o[N0:N1]
+    assert new[ACT1_EVENTS.index(name)] == 1 and new[:len(ACT1_EVENTS)].sum() == 1 and not o[N1:N1 + 16].any(), name
     for i in range(3):
-        slot = new[len(MODELED_EVENTS) + i * OPTION_FEATURES:][:OPTION_FEATURES]
+        slot = new[len(ACT1_EVENTS) + i * OPTION_FEATURES:][:OPTION_FEATURES]
         if i < len(opts):
             assert slot[0] == opts[i].available and np.isclose(slot[1], opts[i].hp_loss / 80), (name, i)
         else:
@@ -532,7 +536,7 @@ renv.step(EVENT)
 cards, n = list(renv.run.grid), len(renv.run.deck)
 m, o = renv.action_masks(), renv._obs()
 assert renv.decision == "grid" and set(np.flatnonzero(m)) == {REMOVE + CARD_INDEX[base_id(c)] for c in cards}
-assert o[G0] == 1 and o[G0 + 1:G0 + 1 + len(CARD_INDEX)].sum() == 5 and np.isclose(o[-2], 1 / 5) and np.isclose(o[-1], 1 / 5)
+assert o[G0] == 1 and o[G0 + 1:G0 + 1 + len(CARD_INDEX)].sum() == 5 and np.isclose(o[N1 - 2], 1 / 5) and np.isclose(o[N1 - 1], 1 / 5)
 renv.step(REMOVE + CARD_INDEX[base_id(cards[3])])
 assert renv.decision == "path" and renv.run.deck[-1] == cards[3] and len(renv.run.deck) == n + 1 and not renv._obs()[G0:].any()
 renv.reset(seed=11)
@@ -575,11 +579,11 @@ for seed in range(30):
         outcomes.add("won")
 assert outcomes == {"won", "lost"}, outcomes
 
-# Act 2's own events stay empty rooms.
+# Act 2's unmodeled events stay empty rooms.
 renv.reset(seed=11)
 renv.run.next_act()
 renv.run.ancient, renv.decision = None, "path"
-enter_event(renv, "AMALGAMATOR")
+enter_event(renv, "CRYSTAL_SPHERE")
 assert renv.decision == "path" and renv.run.event is None
 # Event practice (training only): half of modeled events start from random HP and gold, and the options follow them.
 penv = RunPolicyEnv(event_practice=True)
@@ -618,7 +622,7 @@ for i in range(20):
         assert mask.any() and obs.min() >= -1 and obs.max() <= 10, renv.decision
         obs, _, done, _, info = renv.step(int(rng.choice(np.flatnonzero(mask))))
     met |= {e for e, *_ in info["event_log"]}
-assert set(_ME[5:]) <= met, sorted(set(_ME[5:]) - met)  # the random sweep (top of file) met the rest
+assert set(ACT1_EVENTS[5:]) <= met, sorted(set(ACT1_EVENTS[5:]) - met)  # the random sweep (top of file) met the rest
 print("event env checks ok")
 
 import gzip
@@ -626,16 +630,17 @@ import pickle
 from env import CHOOSE_DISCARD, CHOOSE_HAND, CHOICE_FEATURES, CARD_IDS, NEW_CARDS, UPGRADE_FEATURES, combat_maps, random_deck
 from sim.cards import CHOICE_CARDS
 from sim.cards import card_to_dict
-fx = pickle.load(gzip.open("test_data/grow_fixture.pkl.gz"))  # recorded at 493e452 with the g5 pair (test_data/record_grow_fixture.py)
+fx = pickle.load(gzip.open("test_data/grow_fixture.pkl.gz"))  # recorded at 69a011d with the r3 pair (test_data/record_grow_fixture.py)
 
-# Every old input has the same value at its new index, and new inputs read 0 (no event cards or relics in g5 states).
+# Every old input has the same value at its new index, and new inputs read 0 (no Act 2 event cards, relics, Foul Potion, knight or
+# new enchantments in g6 states).
 obs_map, act_map = combat_maps()
 assert len(fx["combat"]) >= 40 and sum(bool(c.get("choice")) for c, _ in fx["combat"]) >= 5
 for c, old in fx["combat"]:
     new_obs = _encode(c)
     assert np.array_equal(new_obs[obs_map], old)
     assert not np.delete(new_obs, obs_map).any()
-assert len(act_map) == 470 and len(obs_map) == 4351 and COMBAT_OBS == len(new_obs)  # the g5 action count and input count
+assert len(act_map) == 478 and len(obs_map) == 4423 and COMBAT_OBS == len(new_obs)  # the g6 action count and input count
 assert act_map[:CHOOSE_DISCARD] == list(range(CHOOSE_DISCARD)) and not {CHOOSE_DISCARD + CARD_IDS.index(c) for c in NEW_CARDS} & set(act_map)
 
 
@@ -811,7 +816,7 @@ print("choice env checks ok")
 from run_env import REMOVE, run_maps
 obs_map, act_map = run_maps()
 renv.reset(seed=1)
-assert {s["decision"] for s in fx["run_states"]} == {"path", "pick", "shop", "potion", "event", "rest", "ancient", "deck"}
+assert {s["decision"] for s in fx["run_states"]} == {"path", "pick", "shop", "potion", "event", "rest", "ancient", "deck", "grid"}
 from run_env import SLOT_FEATURES
 from sim.act import ALL_BOSSES
 S0 = len(HEAD_DECISIONS) + 5 + len(CARD_IDS) + len(ALL_BOSSES)  # the offer / shop slots
@@ -821,23 +826,22 @@ import random
 from sim.act import Run as _Run
 from sim.events import Option as _Option
 _fresh = _Run(random.Random(0)).__dict__
-for s in fx["run_states"]:  # g5 states, read by the new env: old inputs and mask carry over, new inputs read 0 off an event
+for s in fx["run_states"]:  # g6 states, read by the new env: old inputs and mask carry over, new inputs read 0 off an event
     run = s["run"]
-    for k, v in _fresh.items():  # a pickled g5 Run lacks the events plan's fields; its options are (HP loss, gold, max HP)
+    for k, v in _fresh.items():  # a pickled g6 Run lacks this plan's fields (its Options take the new fields' defaults)
         run.__dict__.setdefault(k, _copy.copy(v))
-    run.event_opts = [_Option(hp_loss=o[0], gold=o[1], max_hp=o[2]) for o in run.event_opts]
     renv.run, renv.decision, renv.offered, renv.back = run, s["decision"], s["offered"], s["back"]
     new_obs, new_mask = renv._obs(), renv.action_masks()
     assert np.array_equal(new_obs[obs_map], s["obs"]), s["decision"]
-    # New inputs: the 4 event cards' and relics' one-hots (absent from g5 states) and the events block, which describes an
-    # open event and is all zero otherwise.
-    assert not new_obs[not_old & (np.arange(OBS_DIM) < OBS_DIM - EVENT2_OBS)].any(), s["decision"]
-    assert new_obs[OBS_DIM - EVENT2_OBS:].any() == (s["decision"] == "event"), s["decision"]
+    # New inputs: the new ids' one-hots (absent from g6 states) and the Act 2 events block, which only an open event fills.
+    assert not new_obs[not_old & (np.arange(OBS_DIM) < OBS_DIM - EVENT3_OBS)].any(), s["decision"]
+    assert s["decision"] == "event" or not new_obs[OBS_DIM - EVENT3_OBS:].any(), s["decision"]
     assert np.array_equal(new_mask[act_map], s["mask"]) and not np.delete(new_mask, act_map).any(), s["decision"]
-assert fx["run_obs"].shape == (200, len(obs_map)) and len(obs_map) == 4264 and fx["run_mask"].shape == (200, len(act_map)) == (200, 396)
+assert fx["run_obs"].shape == (200, len(obs_map)) and len(obs_map) == 5208 and fx["run_mask"].shape == (200, len(act_map)) == (200, 405)
 old_ids = [c for c in CARD_IDS if c not in NEW_CARDS]
 assert act_map[REMOVE + old_ids.index("TRUE_GRIT")] == REMOVE + CARD_IDS.index("TRUE_GRIT")
-assert not {REMOVE + CARD_IDS.index(c) for c in NEW_CARDS} & set(act_map) and EVENT_3 not in act_map
+from run_env import EVENT_4, SHOP_THROW  # noqa: E402
+assert not {REMOVE + CARD_IDS.index(c) for c in NEW_CARDS} & set(act_map) and not {EVENT_4, SHOP_THROW} & set(act_map)
 
 # All three cards can be picked.
 renv.reset(seed=1)
@@ -1139,7 +1143,7 @@ assert _power(_e(("PanachePower", 3), ("AutomationPower", 2)), "PanachePower") =
 _c = {"player": {"hp": 50, "maxHp": 80, "block": 0, "energy": 3, "hand": [], "powers": [{"name": n, "amount": a} for n, a in
       [("AutomationPower", 2), ("PanachePower", 3), ("RollingBoulderPower", 5), ("TheBombPower", 3), ("StrengthPower", 2)]]},
       "enemies": [{"isAlive": True, "hp": 40, "maxHp": 40, "block": 0, "powers": [{"name": "VulnerablePower", "amount": 2}], "intents": []}]}
-assert hashlib.md5(np.asarray(_encode(_c))[combat_maps()[0]].tobytes()).hexdigest() == "126a1e036088cd7aab8d02712a240d8f"  # the g5 projection (Act 1 events plan: combat_maps now map g5): equal to this vector's full md5 at 493e452, whose own g4 projection was be9deff01a1036605316c0dc3d9f7ff1, so no value moved. Before: the g4 projection is unchanged by the enchantments plan; re-recorded for plan 2c task 5 (Kindle counter and potion slots 5-9 appended as the last obs columns; the md5 before was 9f21a7a0ba20395903063318483281a2). Before, for plan 2c task 3 (Dolly's Mirror, Dingy Rug and Lasting Candy modeled again: +3 relic ids; the md5 before was 317e06d3c9a9b5d28890056a042e8e2d). Before, for plan 2c task 2 (+65 relic ids, +2 relic prompt sources; 9f21a7a0 before Dolly's Mirror, Dingy Rug and Lasting Candy went inert; was 7479165cc57a5cb2e422225b73303206). Before, for plan 2c task 1 (+19 card ids, Shaped Rock, CorruptionPower; the md5 before was fbdc3d10cbd7cf531d1c476704f873db). Earlier: re-recorded for plan 2b task 4 (+5 status card ids; the md5 before was 7b0eb826bb10abb6e432e99d50fc48f9). Earlier: re-recorded when the potion ids went from 12 to 48, for plan 2b task 2 (+7 player and 2 x 6 enemy powers) and task 3 (+153 potion prompt columns, the last); each time the values are unchanged (the old md5s fdb31545... and 72e91298... are this vector minus the new columns)
+assert hashlib.md5(np.asarray(_encode(_c))[combat_maps()[0]].tobytes()).hexdigest() == "10451e49696fcda614f7e8f067daa559"  # the g6 projection (Act 2 events plan: combat_maps now map g6): equal to this vector's full md5 at 69a011d, whose own g5 projection was 126a1e036088cd7aab8d02712a240d8f, so no value moved. Before (Act 1 events plan): the g5 projection equal to the full md5 at 493e452, whose own g4 projection was be9deff01a1036605316c0dc3d9f7ff1. Before: the g4 projection is unchanged by the enchantments plan; re-recorded for plan 2c task 5 (Kindle counter and potion slots 5-9 appended as the last obs columns; the md5 before was 9f21a7a0ba20395903063318483281a2). Before, for plan 2c task 3 (Dolly's Mirror, Dingy Rug and Lasting Candy modeled again: +3 relic ids; the md5 before was 317e06d3c9a9b5d28890056a042e8e2d). Before, for plan 2c task 2 (+65 relic ids, +2 relic prompt sources; 9f21a7a0 before Dolly's Mirror, Dingy Rug and Lasting Candy went inert; was 7479165cc57a5cb2e422225b73303206). Before, for plan 2c task 1 (+19 card ids, Shaped Rock, CorruptionPower; the md5 before was fbdc3d10cbd7cf531d1c476704f873db). Earlier: re-recorded for plan 2b task 4 (+5 status card ids; the md5 before was 7b0eb826bb10abb6e432e99d50fc48f9). Earlier: re-recorded when the potion ids went from 12 to 48, for plan 2b task 2 (+7 player and 2 x 6 enemy powers) and task 3 (+153 potion prompt columns, the last); each time the values are unchanged (the old md5s fdb31545... and 72e91298... are this vector minus the new columns)
 print("training deck checks ok")
 
 # Potions in the run (plan 2b task 5).
@@ -1382,13 +1386,14 @@ from run_env import ENCHANT_OBS, ENCHANT_DONE, REST_CLONE, REMOVE, CARD_INDEX, O
 from run_env import SHOP_RELICS, SHOP_SLOTS
 from sim.cards import enchanted, enchantment
 from sim.engine import SimCombat
-assert RUN_OBS == 4100 + 10 * (1 + SHOP_RELICS + 3) + ENCHANT_OBS + 4 * (9 + 2) + 4 * (1 + SHOP_RELICS + 3) + EVENT2_OBS and RUN_ACTIONS == 394 + 2 + 2 * 4 + 1  # + the Act 1 events plan: 4 card ids (9 one-hots, 2 colorless slots), 4 relics, the events block, EVENT_3
+from run_env import EVENT3_OBS as _E3  # noqa: E402
+assert RUN_OBS == 4100 + 10 * (1 + SHOP_RELICS + 3) + ENCHANT_OBS + 4 * (9 + 2) + 4 * (1 + SHOP_RELICS + 3) + EVENT2_OBS + 4 * (9 + 2) + 6 * (1 + SHOP_RELICS + 3) + 14 + _E3 and RUN_ACTIONS == 394 + 2 + 2 * 4 + 1 + 2 * 4 + 2  # + the Act 1 events plan: 4 card ids (9 one-hots, 2 colorless slots), 4 relics, the events block, EVENT_3; + the Act 2 events plan: 4 card ids, 6 relics, Foul Potion in 14 potion one-hots, its events block, EVENT_4, SHOP_THROW
 assert ENCHANT_OBS == len(ENCHANTMENTS) + 1 + len(ENCHANTMENTS) + 1 + 1 + len(SHOP_SLOTS) * len(ENCHANTMENTS)
 SH = ENCHANTMENTS.index("SHARP")
 sc = SimCombat(rng=_random.Random(0)); sc.fight("MAWLER_NORMAL"); sc.hand = [enchanted("STRIKE_IRONCLAD", "SHARP", 3)]
 o = _encode(sc.combat_dict()); b0 = COMBAT_OBS - ENCHANT_FEATURES
 assert o[b0 + SH] == 1 and o[b0 + len(ENCHANTMENTS)] == 3 / 5 and not o[b0 + len(ENCHANTMENTS) + 1:].any()
-E0 = RUN_OBS - EVENT2_OBS - ENCHANT_OBS
+E0 = RUN_OBS - _E3 - EVENT2_OBS - ENCHANT_OBS
 renv.reset(seed=1); r = renv.run; r.obtain("GNARLED_HAMMER", "t"); assert r.next_reward() == ("deck", ("enchant", 3))
 renv.decision = "deck"; o, m = renv._obs(), renv.action_masks()
 assert o[E0 + len(ENCHANTMENTS)] == 1 and o[E0 + len(ENCHANTMENTS) + 1 + SH] == 1 and o[E0 + 2 * len(ENCHANTMENTS) + 1] == 3 / 5
@@ -1425,3 +1430,142 @@ for stolen, left in (([x], [None]), (["STRIKE_IRONCLAD"], [("SHARP", 3)])):
     assert [enchantment(c) for c in r.deck] == left, (stolen, r.deck)
 print("stolen enchanted card checks ok")
 
+
+# --- Act 2 events plan, Task 4: the Act 2 events block, EVENT_4, SHOP_THROW, the knight fight ---
+from run_env import DRINK, EVENT_4, EXT_FEATURES, NEW_EVENTS, OPTION_FEATURES, SHOP_THROW, event_action  # noqa: E402
+from run_env import EVENT3_OBS, POTION_INDEX, RELIC_INDEX  # noqa: E402
+from sim.act import QUEST_CARD  # noqa: E402
+from sim.events import ACT1_EVENTS, MODELED_EVENTS  # noqa: E402
+N1 = RUN_OBS - EVENT3_OBS
+X0 = N1 + len(NEW_EVENTS) + OPTION_FEATURES  # the per-slot extension fields
+assert NEW_EVENTS == MODELED_EVENTS[21:] and len(NEW_EVENTS) == 16 and EVENT_4 == RUN_ACTIONS - 2 and SHOP_THROW == RUN_ACTIONS - 1
+assert [event_action(i) for i in range(4)] == [EVENT, EVENT + 1, EVENT_3, EVENT_4]
+TRADE4 = {"ANCHOR", "VAJRA", "PEN_NIB", "NUNCHAKU", "BOOK_OF_FIVE_RINGS"}
+
+
+def enter_act2(env, name, gold=300, hp=40, seed=11):
+    env.reset(seed=seed)
+    env.run.next_act()
+    env.run.ancient, env.decision = None, "path"
+    env.run.relics |= TRADE4
+    enter_event(env, name, gold=gold, hp=hp)
+
+
+# Old inputs: at every Act 2 event the Act 1 one-hot is zero and its 3 slots describe the first 3 options; the new block holds the
+# event's one-hot, the 4th slot and every slot's relic / potion fields; the mask is exactly the available options.
+renv = RunPolicyEnv()
+for name in NEW_EVENTS:
+    enter_act2(renv, name)
+    assert renv.decision == "event" and renv.run.event == name, name
+    opts, m, o = renv.run.event_opts, renv.action_masks(), renv._obs()
+    assert [m[event_action(i)] for i in range(len(opts))] == [x.available for x in opts] and m.sum() == sum(x.available for x in opts), name
+    assert not o[N0:N0 + len(ACT1_EVENTS)].any() and o[N1 + NEW_EVENTS.index(name)] == 1 and o[N1:N1 + 16].sum() == 1, name
+    for i, x in enumerate(opts[:3]):
+        slot = o[N0 + len(ACT1_EVENTS) + i * OPTION_FEATURES:][:OPTION_FEATURES]
+        assert slot[0] == x.available and np.isclose(slot[1], x.hp_loss / 80) and np.isclose(slot[2], np.clip(x.gold / 200, -1, 10)), (name, i)
+    fourth = o[N1 + 16:N1 + 16 + OPTION_FEATURES]
+    assert (fourth[0] == opts[3].available) if len(opts) > 3 else not fourth.any(), name
+    for i, x in enumerate(opts):
+        ext = o[X0 + i * EXT_FEATURES:X0 + (i + 1) * EXT_FEATURES]
+        want = np.zeros(EXT_FEATURES)
+        if x.relic == "BAG":
+            want[len(RELIC_IDS)] = 1
+        elif x.relic:
+            want[RELIC_INDEX[x.relic]] = 1
+        if x.relic_lost:
+            want[len(RELIC_IDS) + 1 + RELIC_INDEX[x.relic_lost]] = 1
+        want[2 * len(RELIC_IDS) + 1:2 * len(RELIC_IDS) + 3] = (x.relic_n if x.relic else 0) / 2, x.downgrade
+        if x.potion:
+            want[2 * len(RELIC_IDS) + 3 + POTION_INDEX[x.potion]] = 1
+        assert np.allclose(ext, want), (name, i)
+    assert not m[DRINK:DRINK + 3].any() and not m[SHOP_THROW]  # Review Focus 1: no potion use or discard during any event
+enter_act2(renv, "RANWID_THE_ELDER")
+o = renv._obs()
+assert o[X0 + 2 * EXT_FEATURES + len(RELIC_IDS) + 1 + RELIC_INDEX[renv.run.event_opts[2].relic_lost]] == 1
+assert o[X0 + 2 * EXT_FEATURES + 2 * len(RELIC_IDS) + 1] == 1  # 2 bag relics
+enter_act2(renv, "POTION_COURIER")
+assert renv._obs()[X0 + 2 * len(RELIC_IDS) + 3 + POTION_INDEX["FOUL_POTION"]] == 1
+enter_act2(renv, "COLOSSAL_FLOWER", hp=60)
+renv.step(EVENT + 1)
+assert renv.decision == "event" and renv._obs()[RUN_OBS - 1] == 0.5 and renv.run.hp == 55
+print("act 2 event obs checks ok")
+
+# EVENT_4: only Wongos' Leave (or a paid option at 300 gold) reaches it; it downgrades a card.
+enter_act2(renv, "WELCOME_TO_WONGOS", gold=150)
+m = renv.action_masks()
+assert m[EVENT] and not m[EVENT + 1] and not m[EVENT_3] and m[EVENT_4]
+renv.run.deck[0] = "STRIKE_IRONCLAD+"
+renv.step(EVENT_4)
+assert renv.decision == "path" and "STRIKE_IRONCLAD+" not in renv.run.deck
+enter_act2(renv, "WELCOME_TO_WONGOS", gold=300)
+assert renv.action_masks()[EVENT_3]
+renv.step(EVENT_3)
+assert "WONGOS_MYSTERY_TICKET" in renv.run.relics and renv.run.gold == 0
+enter_act2(renv, "BUGSLAYER")
+assert not renv.action_masks()[EVENT_4]
+
+# SHOP_THROW: only in a shop, with a Foul Potion held; +100 gold, the potion gone, still in the shop.
+renv.reset(seed=1)
+renv.run.shop, renv.run.last_room, renv.decision, renv.run.gold = Shop(["NOT_A_CARD"] * 5, [50] * 5, 75), "Shop", "shop", 0
+assert not renv.action_masks()[SHOP_THROW]
+renv.run.potions[1] = "FOUL_POTION"
+assert renv.action_masks()[SHOP_THROW]
+renv.step(SHOP_THROW)
+assert renv.decision == "shop" and renv.run.gold == 100 and "FOUL_POTION" not in renv.run.potions and not renv.action_masks()[SHOP_THROW]
+renv.decision = "path"
+renv.run.potions[1] = "FOUL_POTION"
+assert not renv.action_masks()[SHOP_THROW]
+
+# Review Focus 5: The Lantern Key's Fight plays the Mysterious Knight in a Monster room: its rewards, then the Lantern Key card,
+# then the path. Losing ends the run in the event.
+outcomes = set()
+for seed in range(20):
+    enter_act2(renv, "THE_LANTERN_KEY", seed=seed)
+    renv.step(EVENT + 1)
+    assert renv.decision == "event" and renv.run.event_opts[0].fight
+    win = seed % 2 == 0
+    if win:
+        renv.run.max_hp = renv.run.hp = 900
+    else:
+        renv.run.hp = 1
+    gold = renv.run.gold
+    o, rew, done, trunc, info = renv.step(EVENT)
+    if done:
+        assert info["died_at"] == "A2:Event" and not info["cleared"], info["died_at"]
+        outcomes.add("lost")
+        continue
+    assert renv.decision == "pick" and len(renv.offered) == 3 and 10 <= renv.run.gold - gold <= 20 and renv.run.event is None
+    assert ("cards", [QUEST_CARD]) in renv.run.pending and renv.run.event_card_reward is None
+    renv.step(PICK + 3)  # skip the room's card offer
+    while renv.decision == "potion":
+        renv.step(renv.action_masks().nonzero()[0][-1])
+    assert renv.decision == "pick" and renv.offered == [QUEST_CARD]
+    renv.step(PICK)
+    assert renv.decision == "path" and renv.run.deck[-1] == QUEST_CARD
+    outcomes.add("won")
+assert outcomes == {"won", "lost"}, outcomes
+
+# A prompt that closes unopened can still kill (Spirit Grafter's Rejection with nothing to upgrade).
+enter_act2(renv, "SPIRIT_GRAFTER", hp=8)
+renv.run.deck = ["BASH+"]
+o, rew, done, trunc, info = renv.step(EVENT + 1)
+assert done and info["died_at"] == "A2:Event"
+
+# The policy can always act: every Act 2 event played through from a forced entry with random legal actions, event practice on.
+penv, rng2, met2 = RunPolicyEnv(event_practice=True), np.random.default_rng(1), set()
+for name in NEW_EVENTS:
+    for seed in range(8):
+        enter_act2(penv, name, seed=seed)
+        if penv.run.event is None:  # event practice found it not allowed at the drawn HP / gold: an empty room
+            continue
+        done, steps = False, 0
+        while not done and (penv.run.event or penv.decision != "path") and steps < 60:
+            mask = penv.action_masks()
+            o = penv._obs()
+            assert mask.any() and o.min() >= -1 and o.max() <= 10, (name, penv.decision)
+            o, _, done, _, info = penv.step(int(rng2.choice(np.flatnonzero(mask))))
+            steps += 1
+        assert done or penv.decision == "path", (name, penv.decision)
+        met2.add(name)
+assert met2 == set(NEW_EVENTS), sorted(set(NEW_EVENTS) - met2)
+print("act 2 event env checks ok")

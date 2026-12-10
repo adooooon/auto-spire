@@ -154,29 +154,35 @@ def _asks(card: dict) -> bool:
     return b in CHOICE_CARDS + COLORLESS_PROMPT_CARDS or (b == "ARMAMENTS" and not up) or (b == "TRUE_GRIT" and up)
 
 
-# What a g5 model (the enchantments pair: ppo_sts2_sim_ench_g5 / _run_g5; rl-agent-sim 493e452) lacks. grow.py's maps place its
-# inputs and actions by name (the Act 1 events' cards and relics); the run env's event block is appended. (The g4 -> g5 maps are
-# at 493e452.)
-NEW_CARDS = {"PECK", "POOR_SLEEP", "SPORE_MIND", "TORIC_TOUGHNESS"}
+# What a g6 model (the retrain 3 pair: ppo_sts2_sim_r3_b_final / _run_final; rl-agent-sim 69a011d) lacks. grow.py's maps place
+# its inputs and actions by name (the Act 2 events' cards, relics, Foul Potion, the enchantments, the Mysterious Knight); the run
+# env's Act 2 events block is appended. (The g5 -> g6 maps are at 69a011d.)
+NEW_CARDS = {"ENLIGHTENMENT", "EXTERMINATE", "METAMORPHOSIS", "SQUASH"}
 NEW_POWERS: set[str] = set()
-NEW_RELICS = {"BONE_TEA", "CHOSEN_CHEESE", "EMBER_TEA", "TEA_OF_DISCOURTESY"}
-NEW_POTIONS: set[str] = set()
+NEW_RELICS = {"BING_BONG", "DAUGHTER_OF_THE_WIND", "LOST_WISP", "MR_STRUGGLES", "POLLINOUS_CORE", "WONGOS_MYSTERY_TICKET"}
+NEW_POTIONS = {"FOUL_POTION"}
+NEW_MONSTERS = {"MYSTERIOUS_KNIGHT"}
+NEW_ENCHANTMENTS = {"PERFECT_FIT", "VIGOROUS", "CORRUPTED"}
 OLD_CARD_IDS = [c for c in CARD_IDS if c not in NEW_CARDS]
 OLD_RELIC_IDS = [r for r in RELIC_IDS if r not in NEW_RELICS]
 OLD_POTION_IDS = tuple(p for p in POTION_IDS if p not in NEW_POTIONS)
+OLD_MONSTER_IDS = [m for m in MONSTER_IDS if m not in NEW_MONSTERS]
+OLD_ENCHANTMENTS = tuple(e for e in ENCHANTMENTS if e not in NEW_ENCHANTMENTS)
 
 
 def combat_maps() -> tuple[list[int], list[int]]:
-    """(obs_map, act_map) for grow.py: where a g5 model keeps its inputs and actions. Every card one-hot (hand slots, piles, the
-    generated options, a draw prompt's cards) and the discard / draw actions grew by card name, the held relics by relic name.
-    ponytail: only that layout; an older model first grows into it with grow.py at its own commit."""
-    rel = (OLD_RELIC_IDS, RELIC_IDS)
+    """(obs_map, act_map) for grow.py: where a g6 model keeps its inputs and actions. Every one-hot grew by name: cards (hand
+    slots, piles, the generated options, a draw prompt's cards, the discard / draw actions), monsters, potions (slots 0-9),
+    relics and the hand's enchantments. ponytail: only that layout; an older model first grows into it with grow.py at its
+    own commit."""
+    rel, pot = (OLD_RELIC_IDS, RELIC_IDS), (OLD_POTION_IDS, POTION_IDS)
     obs = insert_map(
         [6, "cards"] * MAX_HAND + [PLAYER_FEATURES] + ["cards"] * 3
-        + [MAX_ENEMIES * ENEMY_FEATURES + POTION_FEATURES + (MAX_POTION_SLOTS - POTION_SLOTS) * len(POTION_IDS), rel,
-           len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
-        + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS) + len(POTION_PROMPTS) + 1, "cards",
-                                           RELIC_2C_FEATURES + ENCHANT_FEATURES], OLD_CARD_IDS, CARD_IDS)
+        + [13, (OLD_MONSTER_IDS, MONSTER_IDS), len(ENEMY_PW)] * MAX_ENEMIES
+        + [pot] * POTION_SLOTS + [2] + [pot] * (MAX_POTION_SLOTS - POTION_SLOTS)
+        + [rel, len(RELIC_COUNTERS) + 2 + len(RELIC_POWERS) + CHOICE_FEATURES + UPGRADE_FEATURES + len(PROMPT_KINDS)]
+        + ["cards"] * GENERATED_OPTIONS + [len(COLORLESS_PROMPT_CARDS) + len(POTION_PROMPTS) + 1, "cards", len(NEW_COUNTERS)]
+        + [pot] * (POTION_CAP - MAX_POTION_SLOTS) + [(OLD_ENCHANTMENTS, ENCHANTMENTS), 1] * MAX_HAND, OLD_CARD_IDS, CARD_IDS)
     act = insert_map([CHOOSE_DISCARD, "cards", GENERATED_OPTIONS + 1, "cards", N_ACTIONS - CHOOSE_DONE], OLD_CARD_IDS, CARD_IDS)
     return obs, act
 
