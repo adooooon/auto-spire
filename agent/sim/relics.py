@@ -89,10 +89,12 @@ RUN_RELICS = frozenset({
     # Act 1 events' relics (RelicRarity.Event, never in a bag). The teas' counters are set on obtain (act.py) and spent in
     # fights (engine.py); like Mystic Lighter they stay out of COMBAT_RELICS (a random combat relic would have no counter).
     "BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE",
+    "BING_BONG", "WONGOS_MYSTERY_TICKET",  # Act 2 events: deck adds (act.py add_card), combat rewards (act.py _win)
 })
 EVENT_RELICS = frozenset({"BONE_TEA", "EMBER_TEA", "TEA_OF_DISCOURTESY", "CHOSEN_CHEESE",
                           # Act 2 events: Colossal Flower, Lost Wisp, Doll Room's dolls
-                          "POLLINOUS_CORE", "LOST_WISP", "DAUGHTER_OF_THE_WIND", "MR_STRUGGLES"})
+                          "POLLINOUS_CORE", "LOST_WISP", "DAUGHTER_OF_THE_WIND", "MR_STRUGGLES", "BING_BONG",
+                          "WONGOS_MYSTERY_TICKET"})
 # The relics with an effect inside a fight (the combat env's random relics draw only from these).
 COMBAT_RELICS = frozenset({
     "AKABEKO", "ANCHOR", "ART_OF_WAR", "BAG_OF_MARBLES", "BAG_OF_PREPARATION", "BEATING_REMNANT", "BELLOWS", "BELT_BUCKLE",

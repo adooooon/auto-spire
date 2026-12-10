@@ -8,8 +8,8 @@ import random
 import zlib
 from dataclasses import dataclass, field
 
-from .cards import (CARDS, COLORLESS, COMMONS, CURSE_POOL, ETERNAL, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, base_id, can_enchant,
-                    enchanted, enchantment, keywords, starter_deck, upgrade)
+from .cards import (CARDS, COLORLESS, COMMONS, CURSE_POOL, ETERNAL, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, DeckCard, base_id,
+                    can_enchant, carry_enchantment, enchanted, enchantment, is_upgraded, keywords, starter_deck, upgrade)
 from .engine import ENCOUNTERS, HIVE_BOSSES, HIVE_ELITES, HIVE_NORMALS, HIVE_WEAK, PLAYER_MAX_HP
 from .events import EVENT_ALLOWED, HIVE_EVENT_ALLOWED, MODELED_EVENTS, Option, movable
 from .map import ActMap, Node, generate_map
@@ -235,6 +235,16 @@ class UnknownOdds:
 RELIC_STATE_KEYS = {"LIZARD_TAIL": ("lizard_used",), "VENERABLE_TEA_SET": ("tea_set",)}
 
 
+DOLLS = ("DAUGHTER_OF_THE_WIND", "MR_STRUGGLES", "BING_BONG")  # DollRoom._dolls, in order
+FLOWER_GOLD, FLOWER_HP = (35, 75, 135), (5, 6, 7)  # ColossalFlower._prizeCosts, _prizeDamage
+WONGO_TICKET_COMBATS = 5
+
+
+def downgrade(card: str) -> str:
+    """CardCmd.Downgrade: the base card; an enchantment stays."""
+    return carry_enchantment(card, DeckCard(base_id(card))) if enchantment(card) else base_id(card)
+
+
 def roll_relic_rarity(rng: random.Random) -> str:
     """RelicFactory.RollRarity."""
     x = rng.random()
@@ -394,6 +404,9 @@ class Run:
         self.enchant_type: str | None = None  # the open enchant prompt's card type (Self Help Book)
         self.transform_to: str | None = None  # an open transform prompt's fixed result (Wood Carvings): Basic cards only
         self.deck_tag: str | None = None  # an open remove prompt's tag (Amalgamator: "strike" / "defend"): Basic cards only
+        self.flower_digs = 0  # Colossal Flower's NumberOfDigs (its page)
+        self.event_page = 0  # Doll Room / The Lantern Key: 1 on their second page
+        self.event_card_reward: str | None = None  # The Lantern Key: a card reward added to its fight's rewards (run env)
         self.grid: list[str] | None = None  # an open card grid (Brain Leech, Room Full of Cheese): cards left to pick from
         self.grid_picks = 0  # ... picks left
         self.grid_min = 0  # ... picks still needed before it can be closed (grid_done)
@@ -479,9 +492,11 @@ class Run:
             self.add_card(enchanted(self.deck[i], *enchantment(self.deck[i])) if enchantment(self.deck[i]) else self.deck[i])
         elif self.transform_to:  # CardCmd.TransformTo<T>
             self.deck[i] = egg_upgrade(self.transform_to, self.relics)
-        else:  # transform, transform+
+            self._bing_bong(self.deck[i])
+        else:  # transform, transform+ (a Bing Bong clone was picked with it: it isn't picked again)
+            n0 = len(self.deck)
             self.transform(i, upgraded=kind == "transform+")
-            self._transformed.append(i)
+            self._transformed += [i, *range(n0, len(self.deck))]
         self.deck_prompt = (kind, n - 1)
         if n == 1 or not self.deck_choices():
             self._close_deck()
@@ -570,7 +585,8 @@ class Run:
         self.obtain(relic, source)
         return relic
 
-    def add_card(self, card: str) -> None:
+    def add_card(self, card: str, copy: bool = True) -> None:
+        """CardPileCmd.Add to the deck. Bing Bong adds a clone of it too (its clones aren't cloned again: copy=False)."""
         if any(r in self.relics and CARDS[card].type == t for r, t in EGGS.items()):
             card = upgrade(card)  # Molten / Toxic / Frozen Egg; also covers shop cards (Eggs upgrade shop stock at creation, so this is a no-op there)
         self.deck.append(card)
@@ -580,6 +596,14 @@ class Run:
             n = self.relic_state["book_of_five_rings"] = self.relic_state.get("book_of_five_rings", 0) + 1
             if n % 5 == 0:
                 self.heal(20)
+        if copy:
+            self._bing_bong(card)
+
+    def _bing_bong(self, card: str) -> None:
+        """Bing Bong's AfterCardChangedPiles: a card that entered the deck (added or transformed into) gets a clone, enchantment
+        included, at the bottom."""
+        if "BING_BONG" in self.relics:
+            self.add_card(enchanted(card, *enchantment(card)) if enchantment(card) else card, copy=False)
 
     def price(self, raw: int) -> int:
         """MerchantEntry.Cost: the discounts multiply, then truncate."""
@@ -743,6 +767,29 @@ class Run:
         elif event == "FIELD_OF_MAN_SIZED_HOLES":
             opts = [o(prompt="remove", prompt_n=2, card="NORMALITY"),
                     o(prompt="enchant", prompt_n=1, enchant="PERFECT_FIT", enchant_amount=1)]
+        elif event == "COLOSSAL_FLOWER":
+            self.flower_digs = 0
+            opts = self._flower_opts()
+        elif event == "POTION_COURIER":
+            opts = [o(potions=3, potion="FOUL_POTION"), o(potions=1)]
+        elif event == "STONE_OF_ALL_TIME":  # Rng.NextItem: a held potion (none: Lift is locked)
+            held = [i for i, p in enumerate(self.potions) if p]
+            slot = rng.choice(held) if held else None
+            opts = [o(available=slot is not None, trade_slot=slot, max_hp=10),
+                    o(available=any(can_enchant(c, "VIGOROUS") for c in self.deck), hp_loss=6, prompt="enchant", prompt_n=1,
+                      enchant="VIGOROUS", enchant_amount=8)]
+        elif event == "DOLL_ROOM":  # Random shows as a bag relic: one the player can't pick
+            self.event_page = 0
+            opts = [o(relic="BAG"), o(hp_loss=5), o(hp_loss=15)]
+        elif event == "THE_LANTERN_KEY":
+            self.event_page, self.event_card_reward = 0, None
+            opts = [o(gold=100), o(fight=True, card=QUEST_CARD)]
+        elif event == "WELCOME_TO_WONGOS":  # the Featured Item: a shop-allowed Rare, pulled now
+            feat = self.bags.pull("player", "RARE", allowed=lambda x: x not in NOT_IN_SHOPS)
+            opts = [o(available=gold >= 100, gold=-100, relic="BAG"),
+                    o(available=gold >= 200, gold=-200, relic=feat),
+                    o(available=gold >= 300, gold=-300, relic="WONGOS_MYSTERY_TICKET"), o(downgrade=1)]
+            # ponytail: Wongo points (a badge relic per 2,000, kept in the profile) aren't modeled: the sim never gives the badge
         elif event == "SYMBIOTE":
             opts = [o(available=any(can_enchant(c, "CORRUPTED") for c in self.deck), prompt="enchant", prompt_n=1,
                       enchant="CORRUPTED", enchant_amount=1), o(prompt="transform", prompt_n=1)]
@@ -753,6 +800,10 @@ class Run:
             opts = [o(trade_slot=i, reward_cards=3, reward_picks=1, reward_rarity=rar[i], reward_type=kinds[i], upgraded=True)
                     for i, _ in held[:3]]
         self.event_opts = opts
+
+    def _flower_opts(self) -> list[Option]:
+        d = self.flower_digs
+        return [Option(gold=FLOWER_GOLD[d]), Option(hp_loss=FLOWER_HP[d], relic="POLLINOUS_CORE" if d == 2 else None)]
 
     def _decipher(self) -> Option:
         """Tablet of Truth's Decipher at the current page (ThatWillKillPlayerIf: max HP <= the cost)."""
@@ -778,6 +829,26 @@ class Run:
             self.lose_hp(opt.hp_loss)
             self.event_opts = [Option(), Option(hp_loss=opt.hp_loss + 1)]
             self._bridge_roll()
+            return
+        if event == "COLOSSAL_FLOWER" and option == 1 and self.flower_digs < 2:  # Reach Deeper: the next page
+            self.lose_hp(opt.hp_loss)
+            if self.hp <= 0:
+                self.event = None
+                return
+            self.flower_digs += 1
+            self.event_opts = self._flower_opts()
+            return
+        if event == "DOLL_ROOM" and self.event_page == 0 and option > 0:  # 1 of 2 / 1 of 3 (StableShuffle), after the damage
+            self.lose_hp(opt.hp_loss)
+            if self.hp <= 0:
+                self.event = None
+                return
+            dolls = list(DOLLS)
+            self.rng.shuffle(dolls)
+            self.event_page, self.event_opts = 1, [Option(relic=d) for d in dolls[:2 if option == 1 else 3]]
+            return
+        if event == "THE_LANTERN_KEY" and self.event_page == 0 and option == 1:  # Keep the Key: one Fight option
+            self.event_page, self.event_opts = 1, [Option(fight=True, card=QUEST_CARD)]
             return
         self.event = None
         if event == "SLIPPERY_BRIDGE":
@@ -813,6 +884,27 @@ class Run:
             self.potions[opt.trade_slot] = None
             cards = self.offer(rarity=opt.reward_rarity, ctype=opt.reward_type, colorless=None, roll_up=False)
             self.pending.append(("cards", [upgrade(c) if c in UPGRADABLE else c for c in cards]))
+        elif event == "COLOSSAL_FLOWER" and option == 1:  # Pollinous Core: the damage, then the relic
+            self.lose_hp(opt.hp_loss)
+            if self.hp > 0:
+                self.obtain("POLLINOUS_CORE", "event")
+        elif event == "DOLL_ROOM":
+            self.obtain(opt.relic if self.event_page else self.rng.choice(DOLLS), "event")
+        elif event == "THE_LANTERN_KEY" and self.event_page:  # EnterCombatWithoutExitingEvent: a Monster room; the run env
+            self.event_card_reward = QUEST_CARD                # offers the Lantern Key (SpecialCardReward) after the win
+            self.pending.append(("fight", "MYSTERIOUS_KNIGHT_EVENT"))
+        elif event == "POTION_COURIER":  # Grab: 3 Foul Potion rewards; Ransack: an Uncommon (PlayerRng.Rewards)
+            for p in ["FOUL_POTION"] * 3 if option == 0 else [self.rng.choice(POTION_POOL["UNCOMMON"])]:
+                self.pending.append(("potion", p))
+        elif event == "WELCOME_TO_WONGOS" and option in (0, 3):
+            if option == 0:  # Bargain Bin: a shop-allowed Common from the bag
+                self.gold = max(0, self.gold + int(opt.gold))
+                self.obtain(self.bags.pull("player", "COMMON", allowed=lambda x: x not in NOT_IN_SHOPS), "event")
+            else:  # Leave: Rng.NextItem over the upgraded deck cards
+                ups = [i for i, c in enumerate(self.deck) if is_upgraded(c)]
+                if ups:
+                    i = self.rng.choice(ups)
+                    self.deck[i] = downgrade(self.deck[i])
         elif event == "INFESTED_AUTOMATON":  # ForNonCombatWithDefaultOdds: base odds, NoUpgradeRoll; the Ironclad pool
             keep = (lambda c: CARDS[c].type == "Power") if option == 0 else (lambda c: CARDS[c].cost == 0 and not CARDS[c].x_cost)
             self.add_card(offer(self.rng, self.card_odds, base=True, act=self.act, n=1, roll_up=False, keep=keep)[0])
@@ -921,6 +1013,10 @@ class Run:
             self.gain_gold(15)
         if room == "Boss" and self.act == 1:  # where the sim's run ends
             return []
+        if self.relic_state.get("wongo_ticket") == 0 and "WONGOS_MYSTERY_TICKET" in self.relics:  # TryModifyRewards: 3 relic
+            self.relic_state["wongo_ticket"] = -1  # rewards (taken, like the elite's), then GaveRelic
+            for _ in range(3):
+                self.relic_from_bag("ticket")
         if room == "Boss":  # RewardsSet: gold, a potion roll and an all-Rare card offer, and no relic (Lava Rock adds 2)
             potion = roll_potions(self.rng)[0] if self.potion_odds.roll(self.rng, False, False) else None
             if potion:
@@ -962,6 +1058,8 @@ class Run:
             st["lasting_candy"] = st.get("lasting_candy", 0) + 1
         if self.tooth:
             self.add_card(upgrade(self.tooth.pop(self.rng.randrange(len(self.tooth)))))
+        if st.get("wongo_ticket", 0) > 0 and "WONGOS_MYSTERY_TICKET" in self.relics:  # CombatsFinished++
+            st["wongo_ticket"] -= 1
 
     def next_act(self) -> None:
         """RunManager.EnterAct, then Act 2's Ancient: a new map, rooms and events, healed to full (A0). Its three
@@ -1081,6 +1179,7 @@ class Run:
             pool = [c for r in REWARD_POOLS for c in card_pool(r) if c != old]
         new = self.rng.choice(pool)
         self.deck[i] = egg_upgrade(upgrade(new) if upgraded else new, self.relics)
+        self._bing_bong(self.deck[i])
 
     def _random_upgrades(self, n: int, ctype: str | None = None) -> None:
         """n random upgradable deck cards (of one type) are upgraded."""
@@ -1139,6 +1238,12 @@ class Run:
             s.potions[k] = roll_potions(self.rng)[0]
             s.potion_prices[k] = potion_price(self.rng, s.potions[k])
 
+    def throw_foul(self) -> None:
+        """Foul Potion's out-of-combat use, at a merchant: PlayerCmd.GainGold(100)."""
+        assert self.last_room == "Shop" and "FOUL_POTION" in self.potions, (self.last_room, self.potions)
+        self.potions[self.potions.index("FOUL_POTION")] = None
+        self.gain_gold(100)
+
     def tradable(self, relic: str) -> bool:
         """RelicModel.IsTradable: not used up, no on-pickup effect, not Starter / Event / Ancient. (Melted and pet relics:
         none are modeled; the starter relic isn't in self.relics.)"""
@@ -1156,6 +1261,8 @@ class Run:
         self.relic_log.append((relic, source))
         if relic in TEA_COMBATS:  # CombatsLeft, spent by engine.py's fight hooks
             self.relic_state[relic.lower()] = TEA_COMBATS[relic]
+        if relic == "WONGOS_MYSTERY_TICKET":  # combats left; -1 once it has paid
+            self.relic_state["wongo_ticket"] = WONGO_TICKET_COMBATS
         if relic == "STRAWBERRY":
             self.gain_max_hp(7)
         elif relic == "PEAR":

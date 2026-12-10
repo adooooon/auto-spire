@@ -1617,9 +1617,9 @@ print("act 1 events task 3 ok")
 from sim.cards import COMMONS as _CO2, RARES as _RA2, UNCOMMONS as _UN2, enchantment as _enc2  # noqa: E402
 from sim.events import ACT1_EVENTS as _A1E, EVENT_OPTIONS as _EO2  # noqa: E402
 
-assert _A1E == _ME[:21] and _EO2 == 4 and _ME[21:31] == (
-    "AMALGAMATOR", "INFESTED_AUTOMATON", "LOST_WISP", "RANWID_THE_ELDER", "RELIC_TRADER", "BUGSLAYER", "SPIRIT_GRAFTER",
-    "ZEN_WEAVER", "FIELD_OF_MAN_SIZED_HOLES", "SYMBIOTE")
+NEW2 = ("AMALGAMATOR", "INFESTED_AUTOMATON", "LOST_WISP", "RANWID_THE_ELDER", "RELIC_TRADER", "BUGSLAYER", "SPIRIT_GRAFTER",
+        "ZEN_WEAVER", "FIELD_OF_MAN_SIZED_HOLES", "SYMBIOTE")
+assert _A1E == _ME[:21] and _EO2 == 4 and set(NEW2) <= set(_ME[21:])
 assert Option()._fields[-4:] == ("relic_lost", "relic_n", "downgrade", "potion") and Option().relic_n == 1
 
 
@@ -1763,7 +1763,6 @@ r = _ev2("SYMBIOTE"); r.choose_event(1)
 assert r.next_reward() == ("deck", ("transform", 1))
 
 # Every new event: what each option says is what choosing it does (gold, HP, max HP, relics in and out, the card added).
-NEW2 = _ME[21:31]
 for name in NEW2:
     for s in range(6):
         probe = _ev2(name, s, potions=pots, relics=set(own), hp=50)
@@ -1785,3 +1784,120 @@ for name in NEW2:
             assert o.relic in ("BAG", None) or gained == {o.relic}, (name, i)
             assert o.card is None or o.card in r.deck, (name, i)
 print("act 2 events task 2 ok")
+
+
+# --- Act 2 events plan, Task 3: multi-page events, potions and run-level relics ---
+from sim.act import QUEST_CARD as _QC  # noqa: E402
+
+assert _ME[21:] == ("AMALGAMATOR", "INFESTED_AUTOMATON", "LOST_WISP", "RANWID_THE_ELDER", "RELIC_TRADER", "BUGSLAYER",
+                    "SPIRIT_GRAFTER", "ZEN_WEAVER", "COLOSSAL_FLOWER", "FIELD_OF_MAN_SIZED_HOLES", "POTION_COURIER",
+                    "STONE_OF_ALL_TIME", "SYMBIOTE", "DOLL_ROOM", "THE_LANTERN_KEY", "WELCOME_TO_WONGOS")
+
+# Colossal Flower: Extract 35 / 75 / 135, or Reach Deeper for 5 then 6 HP; the 3rd page's Pollinous Core costs 7 HP.
+for digs, prize in enumerate((35, 75, 135)):
+    r = _ev2("COLOSSAL_FLOWER", hp=50, gold=0)
+    for _ in range(digs):
+        r.choose_event(1)
+    assert r.flower_digs == digs and r.event == "COLOSSAL_FLOWER" and r.hp == 50 - (0, 5, 11)[digs]
+    assert r.event_opts[0].gold == prize and r.event_opts[1].hp_loss == (5, 6, 7)[digs]
+    r.choose_event(0)
+    assert r.gold == prize and r.event is None
+r = _ev2("COLOSSAL_FLOWER", hp=50)
+r.choose_event(1); r.choose_event(1)
+assert r.event_opts[1].relic == "POLLINOUS_CORE"
+r.choose_event(1)
+assert r.hp == 32 and "POLLINOUS_CORE" in r.relics and r.event is None
+r = _ev2("COLOSSAL_FLOWER", hp=5); r.choose_event(1)  # the dig kills: the event ends
+assert r.hp == 0 and r.event is None
+assert _allowed2("COLOSSAL_FLOWER", hp=19) and not _allowed2("COLOSSAL_FLOWER", hp=18)
+
+# Doll Room: a random doll for free, 1 of 2 for 5 HP, 1 of 3 for 15 HP.
+DOLLS = {"DAUGHTER_OF_THE_WIND", "MR_STRUGGLES", "BING_BONG"}
+got = set()
+for s in range(30):
+    r = _ev2("DOLL_ROOM", s, hp=50); r.choose_event(0)
+    new = r.relics & DOLLS
+    assert len(new) == 1 and r.hp == 50 and r.event is None
+    got |= new
+assert got == DOLLS
+r = _ev2("DOLL_ROOM", hp=50); r.choose_event(1)
+offered = [x.relic for x in r.event_opts]
+assert r.hp == 45 and r.event == "DOLL_ROOM" and len(set(offered)) == 2 and set(offered) <= DOLLS
+r.choose_event(1)
+assert r.relics & DOLLS == {offered[1]} and r.event is None
+r = _ev2("DOLL_ROOM", hp=50); r.choose_event(2)
+assert r.hp == 35 and {x.relic for x in r.event_opts} == DOLLS
+
+# Potion Courier: 3 Foul Potions, or one Uncommon potion.
+r = _ev2("POTION_COURIER"); o = r.event_opts[0]; r.choose_event(0)
+assert o.potions == 3 and o.potion == "FOUL_POTION" and r.pending == [("potion", "FOUL_POTION")] * 3
+for s in range(20):
+    r = _ev2("POTION_COURIER", s); r.choose_event(1)
+    assert len(r.pending) == 1 and r.pending[0][0] == "potion" and r.pending[0][1] in _PP["UNCOMMON"]
+
+# Stone of All Time: the named potion for +10 max HP, or 6 HP for Vigorous 8 on an Attack.
+r = _ev2("STONE_OF_ALL_TIME", potions=pots)
+slot, m = r.event_opts[0].trade_slot, r.max_hp
+assert slot in (1, 2) and r.event_opts[0].max_hp == 10
+r.choose_event(0)
+assert r.potions[slot] is None and r.max_hp == m + 10
+r = _ev2("STONE_OF_ALL_TIME", potions=pots, hp=40); r.choose_event(1)
+assert r.hp == 34 and r.next_reward() == ("deck", ("enchant", 1)) and r.enchant_offer == ("VIGOROUS", 8)
+assert set(r.deck_choices()) == {"STRIKE_IRONCLAD", "BASH"}
+assert not _ev2("STONE_OF_ALL_TIME", potions=pots, deck=["DEFEND_IRONCLAD"]).event_opts[1].available
+assert "STONE_OF_ALL_TIME" not in _EA and not _allowed2("STONE_OF_ALL_TIME", potions=[None] * 3)
+
+# The Lantern Key: 100 gold, or keep it and fight the Mysterious Knight for a Lantern Key card reward.
+r = _ev2("THE_LANTERN_KEY", gold=0); r.choose_event(0)
+assert r.gold == 100 and r.event is None and r.event_card_reward is None
+r = _ev2("THE_LANTERN_KEY"); r.choose_event(1)
+assert r.event == "THE_LANTERN_KEY" and len(r.event_opts) == 1 and r.event_opts[0].fight and r.event_opts[0].card == _QC
+r.choose_event(0)
+assert r.event is None and r.pending[-1] == ("fight", "MYSTERIOUS_KNIGHT_EVENT") and r.event_card_reward == _QC
+
+# Welcome to Wongos: a Common shop relic for 100, the named Rare for 200, the Mystery Ticket for 300, or a downgrade.
+r = _ev2("WELCOME_TO_WONGOS", gold=600)
+o = r.event_opts
+feat = o[1].relic
+assert [x.gold for x in o] == [-100, -200, -300, 0] and o[0].relic == "BAG" and o[2].relic == "WONGOS_MYSTERY_TICKET"
+assert o[3].downgrade == 1 and relic_rarity(feat) == "RARE" and feat not in r.relics
+r.choose_event(1)
+assert r.gold == 400 and feat in r.relics
+r = _ev2("WELCOME_TO_WONGOS", gold=600); k = set(r.relics); r.choose_event(0)
+(new,) = r.relics - k
+assert r.gold == 500 and relic_rarity(new) == "COMMON"
+r = _ev2("WELCOME_TO_WONGOS", gold=600); r.choose_event(2)
+assert r.gold == 300 and "WONGOS_MYSTERY_TICKET" in r.relics and r.relic_state["wongo_ticket"] == 5
+r = _ev2("WELCOME_TO_WONGOS", deck=["BASH+", "STRIKE_IRONCLAD"]); r.choose_event(3)
+assert r.deck == ["BASH", "STRIKE_IRONCLAD"]
+assert _allowed2("WELCOME_TO_WONGOS", gold=100) and not _allowed2("WELCOME_TO_WONGOS", gold=99)
+# Review Focus 4: Leave with nothing upgraded; locks at 150 gold; the ticket pays on the 5th combat after it's obtained.
+r = _ev2("WELCOME_TO_WONGOS", deck=["BASH", "STRIKE_IRONCLAD"]); r.choose_event(3)
+assert r.deck == ["BASH", "STRIKE_IRONCLAD"]
+assert [x.available for x in _ev2("WELCOME_TO_WONGOS", gold=150).event_opts] == [True, False, False, True]
+r = _Run(random.Random(3)); r.next_act(); r.obtain("WONGOS_MYSTERY_TICKET", "event")
+for n in range(1, 7):
+    k = len(r.relics); r.win("Monster"); r.pending = []
+    assert len(r.relics) - k == (3 if n == 5 else 0), (n, len(r.relics) - k)
+
+# Foul Potion: thrown at a merchant for 100 gold.
+r = _Run(random.Random(1)); r.last_room, r.gold, r.potions = "Shop", 0, ["FIRE_POTION", "FOUL_POTION", None]
+r.throw_foul()
+assert r.gold == 100 and r.potions == ["FIRE_POTION", None, None]
+
+# Review Focus 3: Bing Bong copies each card added to the deck once (a reward pick, an event card, a transform), not the deck
+# it finds.
+r = _Run(random.Random(2)); n = len(r.deck); r.obtain("BING_BONG", "event")
+assert len(r.deck) == n
+r.add_card("POMMEL_STRIKE")
+assert r.deck.count("POMMEL_STRIKE") == 2
+r.next_act(); r.relics.add("BING_BONG"); r.start_event("BUGSLAYER"); r.choose_event(1)
+assert r.deck.count("SQUASH") == 2
+r.pending = [("deck", ("transform", 1))]
+r.next_reward(); n = len(r.deck); i = r.deck.index("DEFEND_IRONCLAD")
+r.deck_pick("DEFEND_IRONCLAD")
+assert len(r.deck) == n + 1 and r.deck[i] != "DEFEND_IRONCLAD" and r.deck[-1] == r.deck[i] and r.deck_prompt is None
+r.pending = [("deck", ("transform", 2))]; r.next_reward(); n = len(r.deck)
+r.deck_pick("DEFEND_IRONCLAD")
+assert len(r._transformed) == 2 and len(r.deck) - 1 in r._transformed  # the clone isn't picked by the same prompt
+print("act 2 events task 3 ok")
