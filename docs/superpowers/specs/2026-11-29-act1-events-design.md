@@ -139,3 +139,21 @@ Eval: `run.py --maps generated --runs 500 --n 16` with the grown, untrained g6 p
 - **Costliest blind choices** (share of that event's decisions): Tablet of Truth's Decipher 67% of 120 (max HP lost on every page), Dense Vegetation's Rest-and-fight 96% of 47, Morphic Grove's "lose all gold" 90% of 42, Unrest Site's Rest (Poor Sleep) 88% of 8.
 - **The third option is never chosen** (EVENT_3 is a new action at logit 0, below the old options' logits); the retrain is what teaches it.
 - The retrain is the real test of this work.
+
+### Retrain 3
+
+From the g6 pair, the same stages as retrain 2 (r2c): combat on Act 1 fights with random decks (20M steps, 8.2 h), combat in full runs (20M, 13.9 h), the run policy with event practice (6M, 9.6 h), then the 500-run eval and the 1500-run boss report. Models: `ppo_sts2_sim_r3_b_final` (combat) and `ppo_sts2_sim_r3_run_final` (run). Logs: `.superpowers/queue/r3_*.log`.
+
+The run stage first crashed: event practice drew HP from `randint(10, max_hp)`, and Tablet of Truth can take max HP under 10. Fixed in 3a60b6d: HP is drawn from 1 to max HP and gold from 0 to 400, redrawn until the event's IsAllowed holds (Legends HP >= 10, Unrest Site HP <= 70%, Tea Master 150 gold).
+
+| | Act 1 | Act 2 | Act 2 boss won | Avg floor |
+|---|---|---|---|---|
+| r2c (retrain 2) | 91.2% | 39.2% | 56.0% (1500-run report) | 13.8 |
+| g6 (untrained) | 90.0% | 39.6% | 198 / 368 (53.8%) | 13.8 |
+| **r3 (retrain 3)** | **96.2%** | **52.0%** | **260 / 417 (62.4%)**; 772 / 1238 (62.4%) in the 1500-run report | **14.1** |
+
+- **Bosses (1500-run report):** Kaiser Crab 48% (r2c 43%), Knowledge Demon 68% (60%), The Insatiable 71% (65%).
+- **Deaths by room (500 runs):** A2 Boss 157, A2 Monster 36, A2 Elite 28, A1 Boss 11, A1 Elite 5, A1 Monster 3. No run died in an event; `stuck=0`.
+- **Event choices changed:** Tablet of Truth now always heals 20 instead of deciphering; Morphic Grove always takes 5 max HP instead of losing all gold; Dense Vegetation still always rests and fights (100% of 44), which the Monster-room rewards make worthwhile.
+- **The third option is learned:** Wood Carvings takes Toric Toughness 97% of the time, Self-Help Book's third enchant 40%, The Future of Potions' third potion 25%.
+- **Choices that never vary:** Legends (potion, 8 HP), Aroma of Chaos (upgrade), This or That (relic and Clumsy), Tea Master (Ember Tea). Only Sapphire Seed, Unrest Site, Wellspring, Whispering Hollow, Brain Leech and Room Full of Cheese split by HP or gold.
