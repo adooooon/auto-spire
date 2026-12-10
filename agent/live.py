@@ -20,8 +20,10 @@ from sb3_contrib import MaskablePPO
 
 from client import AutoSpireClient
 from env import CARD_IDS, STS2CombatEnv, _encode, _ready
+from run_env import EVENT_4, RELIC_INDEX, SHOP_THROW
 from run_env import (ANCIENT, ANCIENTS, CARD_INDEX, DRINK, EVENT, EVENT_3, PATH, PICK, PICK_4, PICK_REROLL, PICK_SACRIFICE, POTION_SKIP, REMOVE, REST, REST_CLONE, REST_KINDLE, REST_OPTIONS, ENCHANT_DONE, SHOP, SHOP_COLORLESS_ACTION,
                      SHOP_LEAVE, SHOP_POTION, SHOP_RELIC, SHOP_REMOVE, SMITH, RunPolicyEnv, drink_slot, potion_take_slot)
+from sim.act import Run
 from sim.act import FUTURE_RARITY, OBTAIN_DECK, OBTAIN_ENCHANT, QUEST_CARD, SELF_HELP, SHOP_COLORLESS, SHOP_POTIONS, SHOP_RELICS, SHOP_SLOTS, Shop, potion_rarity
 from sim.cards import base_id, enchanted
 from sim.events import MODELED_EVENTS, Option
@@ -52,6 +54,7 @@ class LiveRun:
         self.enchant_offer, self.enchant_min, self._enchant_picks = None, 0, 0  # an enchant prompt's (name, amount), min, picks made
         self.grid, self.grid_picks, self.grid_min = None, 0, 0  # an event's card grid (Brain Leech, Room Full of Cheese)
         self.tablet_page = self.tablet_cost = 0  # Tablet of Truth's page and next cost
+        self.flower_digs = self.event_page = 0  # Colossal Flower's digs; Doll Room's and The Lantern Key's page
 
     def sync(self, state: dict) -> None:
         p = state["player"]
@@ -166,9 +169,67 @@ def _event_opts(event: str, d: dict, run) -> list[Option]:
         slots = [i for i, p in enumerate(run.potions) if p]
         opts = [o(trade_slot=slots[i], reward_cards=3, reward_picks=1, reward_rarity=FUTURE_RARITY[potion_rarity(t["potion"])],
                   reward_type=t["type"], upgraded=True) for i, t in enumerate((d.get("cardTypes") or [])[:3])]
-    else:  # THIS_OR_THAT
+    elif event == "THIS_OR_THAT":
         opts = [o(hp_loss=num("HpLoss"), gold=num("Gold")), o(relic="BAG", card="CLUMSY")]
+    else:
+        opts = _act2_event_opts(event, d, run)
     return [x._replace(available=not d["options"][i]["locked"]) for i, x in enumerate(opts)]
+
+
+def _act2_event_opts(event: str, d: dict, run) -> list[Option]:
+    """The Act 2 events plan's 16, as Run.start_event and choose_event build them. Named relics and potions come from the
+    options' hover tips (d["options"][i]["models"]) and the event's relic fields (d["relicFields"]); an unmodeled relic
+    gained reads as a bag relic, an unmodeled one lost as none."""
+    v, o, key = d["vars"], Option, d["options"][0]["key"]
+    num = lambda k: int(v[k])  # noqa: E731
+    gain = lambda r: r if r in RELIC_INDEX else "BAG"  # noqa: E731
+    lose = lambda r: r if r in RELIC_INDEX else None  # noqa: E731
+    model = lambda i: (d["options"][i].get("models") or [None])[0]  # noqa: E731
+    held = [i for i, p in enumerate(run.potions) if p]
+    slot = lambda pid: next((i for i in held if run.potions[i] == pid), held[0] if held else None)  # noqa: E731
+    if event == "AMALGAMATOR":
+        return [o(prompt="remove", prompt_n=2, card="ULTIMATE_STRIKE"), o(prompt="remove", prompt_n=2, card="ULTIMATE_DEFEND")]
+    if event == "INFESTED_AUTOMATON":
+        return [o(reward_type="Power"), o()]
+    if event == "LOST_WISP":
+        return [o(card="DECAY", relic="LOST_WISP"), o(gold=num("Gold"))]
+    if event == "RANWID_THE_ELDER":
+        return [o(trade_slot=slot(model(0)), relic="BAG"), o(gold=-num("Gold"), relic="BAG"),
+                o(relic_lost=lose(model(2)), relic="BAG", relic_n=2)]
+    if event == "RELIC_TRADER":
+        f = d.get("relicFields") or {}
+        return [o(relic_lost=lose(a), relic=gain(b)) for a, b in zip(f.get("_ownedRelics") or [], f.get("_newRelics") or [])] or [o()]
+    if event == "BUGSLAYER":
+        return [o(card="EXTERMINATE"), o(card="SQUASH")]
+    if event == "SPIRIT_GRAFTER":
+        return [o(heal=num("LetItInHealAmount"), card="METAMORPHOSIS"), o(hp_loss=num("RejectionHpLoss"), prompt="upgrade", prompt_n=1)]
+    if event == "ZEN_WEAVER":
+        return [o(gold=-num("BreathingTechniquesCost"), card="ENLIGHTENMENT"), o(gold=-num("EmotionalAwarenessCost"), prompt="remove", prompt_n=1),
+                o(gold=-num("ArachnidAcupunctureCost"), prompt="remove", prompt_n=2)]
+    if event == "COLOSSAL_FLOWER":  # the first option's key names the dig: EXTRACT_CURRENT_PRIZE_<digs + 1>, or EXTRACT_INSTEAD at 2
+        run.flower_digs = 2 if key.endswith("EXTRACT_INSTEAD") else int(key.rsplit("_", 1)[1]) - 1
+        return Run._flower_opts(run)
+    if event == "FIELD_OF_MAN_SIZED_HOLES":
+        return [o(prompt="remove", prompt_n=num("Cards"), card="NORMALITY"), o(prompt="enchant", prompt_n=1, enchant="PERFECT_FIT", enchant_amount=1)]
+    if event == "POTION_COURIER":
+        return [o(potions=num("FoulPotions"), potion="FOUL_POTION"), o(potions=1)]
+    if event == "STONE_OF_ALL_TIME":
+        return [o(trade_slot=slot(model(0)), max_hp=num("DrinkMaxHpGain")),
+                o(hp_loss=num("PushHpLoss"), prompt="enchant", prompt_n=1, enchant="VIGOROUS", enchant_amount=num("PushVigorousAmount"))]
+    if event == "SYMBIOTE":
+        return [o(prompt="enchant", prompt_n=1, enchant="CORRUPTED", enchant_amount=1), o(prompt="transform", prompt_n=1)]
+    if event == "DOLL_ROOM":
+        run.event_page = int(".pages.INITIAL." not in key)
+        if run.event_page:  # 2 or 3 dolls, by name
+            return [o(relic=gain(model(i))) for i in range(len(d["options"]))]
+        return [o(relic="BAG"), o(hp_loss=num("TakeTimeHpLoss")), o(hp_loss=num("ExamineHpLoss"))]
+    if event == "THE_LANTERN_KEY":
+        run.event_page = int(".pages.KEEP_THE_KEY." in key)
+        return [o(fight=True, card=QUEST_CARD)] if run.event_page else [o(gold=num("Gold")), o(fight=True, card=QUEST_CARD)]
+    # WELCOME_TO_WONGOS
+    feat = ((d.get("relicFields") or {}).get("_featuredItem") or [model(1)])[0]
+    return [o(gold=-num("BargainBinCost"), relic="BAG"), o(gold=-num("FeaturedItemCost"), relic=gain(feat)),
+            o(gold=-num("MysteryBoxCost"), relic="WONGOS_MYSTERY_TICKET"), o(downgrade=1)]
 
 
 def _fallback_option(options: list[dict]) -> int:
@@ -257,6 +318,13 @@ class LiveGame:
                 self.do_potion(i, r.get("potion"))
             elif r["type"] == "CardReward":
                 self.act(f"reward {i}")  # its screen asks the run model
+            elif r["type"] == "SpecialCardReward":  # The Lantern Key: the sim offers it as a 1-card pick
+                self.policy.offered, self.policy.rerollable = [QUEST_CARD], False
+                if self.ask("pick") == PICK:
+                    print("  special card: taken")
+                    self.act(f"reward {i}")
+                else:
+                    print("  special card: skipped")
             else:
                 print(f"  skipped a {r['type']}")
             return
@@ -338,7 +406,7 @@ class LiveGame:
             if len(opts) != len(options):  # the mod didn't send what the options need (The Future of Potions' types)
                 self.run.event = None
             a = self.ask("event") if self.run.event else None
-            a = _fallback_option(options) if a is None else 2 if a == EVENT_3 else a - EVENT
+            a = _fallback_option(options) if a is None else {EVENT_3: 2, EVENT_4: 3}.get(a, a - EVENT)
             self.event_choice = (d["id"], opts[a]) if self.run.event else None  # its prompt or grid comes next
             self.run.event = None
             print(f"  event {d['id']}: {options[a]['key'].rsplit('.', 1)[-1]}")
@@ -352,6 +420,11 @@ class LiveGame:
         self.run.shop = _shop(d)
         a = self.ask("shop")
         cmd = None
+        if a == SHOP_THROW:  # Foul Potion at the merchant: +100 gold, still in the shop
+            slot = self.run.potions.index("FOUL_POTION")
+            print("  shop: throw a Foul Potion")
+            self.act(f"potion {slot}")
+            return
         if a == SHOP_REMOVE:
             self.pending_remove = CARD_IDS[self.ask("remove") - REMOVE]
             print(f"  shop: remove {self.pending_remove}")

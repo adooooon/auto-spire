@@ -28,7 +28,7 @@ from client import AutoSpireClient
 from env import PLAYER_POWERS, RELIC_POWERS, STS2CombatEnv, _power, _ready, parse_encounters
 
 from .cards import CARDS, CHOICE_CARDS, COLORLESS, COMMONS, ENCHANTMENTS, NOT_BUYABLE, RARES, UNCOMMONS, UPGRADABLE, DeckCard, can_enchant, upgrade
-ENCHANT_AMOUNTS = {"SHARP": 3, "ADROIT": 3, "MOMENTUM": 5, "NIMBLE": 2, "SOWN": 1}  # the rest stage with amount 1
+ENCHANT_AMOUNTS = {"SHARP": 3, "ADROIT": 3, "MOMENTUM": 5, "NIMBLE": 2, "SOWN": 1, "VIGOROUS": 8}  # the rest stage with amount 1
 from .potions import USABLE
 from .relics import COMBAT_RELICS
 from .engine import (frantic_escape, BRANCHES, CardCopy, ENEMY_PW, HISTORY_FIELDS, INSTANCED, MONSTERS, WRIGGLER_SLOT_OPENERS, SimClient, SimCombat,
@@ -40,7 +40,7 @@ RANDOM_TARGETS = {"SWORD_BOOMERANG", "HAVOC", "CASCADE", "VOLLEY"}
 RANDOM_TARGET_POWERS = {"JuggernautPower", "HellraiserPower", "StampedePower"}
 # Random cards exhausted / generated / moved (pile contents compared only otherwise).
 RANDOM_EXHAUST = {"CINDER", "TRUE_GRIT", "HAVOC", "THRASH", "INFERNAL_BLADE", "STOKE", "CASCADE",
-                  "ANOINTED", "JACKPOT", "JACK_OF_ALL_TRADES"}
+                  "ANOINTED", "JACKPOT", "JACK_OF_ALL_TRADES", "METAMORPHOSIS"}
 # Cards that autoplay random cards: which ones, and at what, is random (nothing compared).
 RANDOM_PLAYS = {"BEAT_DOWN", "CATASTROPHE"}
 # Potions with random results: Snecko Oil's costs and Orobic Acid's cards (piles), Bottled Potential's shuffle, Entropic
@@ -64,7 +64,8 @@ def ids(cards) -> list[str]:
             if x["id"] in CARDS and x["id"] not in CHOICE_CARDS else "WOUND" for x in cards]
 
 
-def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, live_costs: bool = False) -> SimCombat:
+def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, live_costs: bool = False,
+         combat_costs: bool = False) -> SimCombat:
     """prev: the sim from the previous step, for history /combat doesn't show (HISTORY_FIELDS). live_costs: take every
     hand card's cost from /combat (Snecko Oil's random costs this turn)."""
     p = c["player"]
@@ -90,6 +91,8 @@ def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, liv
     if prev is None:  # a fight's first step: the live counters of the staged relics (they start at 0 each fight)
         sim.relic_state = {k: v for k, v in (c.get("relicCounters") or {}).items() if k in ("pen_nib", "happy_flower", "joss_paper", "pendulum",
                                                                                            "nunchaku", "tuning_fork")}
+        if "pollinous_core" in (c.get("relicCounters") or {}):  # TurnsSeen, already 1 after the first hand's draw
+            sim.relic_state["pollinous"] = c["relicCounters"]["pollinous_core"]
     else:
         sim.relic_state, sim.rt = copy.deepcopy(prev.relic_state), copy.deepcopy(prev.rt)
     for name in HISTORY_FIELDS if prev else ():
@@ -134,6 +137,9 @@ def load(c: dict, logs: dict[int, list[str]], prev: SimCombat | None = None, liv
             # went to a full hand's discard pile, or a Stomp at 0, reads so too; wrong only if reshuffled and redrawn the same step.
             if pile is not sim.hand and x["cost"] == 0 and isinstance(card, DeckCard) and CARDS[card].cost > 0 and not CARDS[card].x_cost:
                 card.free_combat = True
+            # After Enlightenment+ (combat_costs), a card the game shows cheaper than the sim keeps that cost for the combat (SetThisCombat).
+            if combat_costs and isinstance(card, DeckCard) and not CARDS[card].x_cost and 0 <= x["cost"] < sim.cost(card):
+                card.combat_cost = x["cost"]
     # A cost set this turn is visible live: a free card (Infernal Blade's, Liquid Memories') costs 0 where the sim would
     # charge, and after Snecko Oil (live_costs) every hand card has the game's cost. Both are that copy's cost_override.
     for i, (x, card) in enumerate(zip(p["hand"], sim.hand)):
@@ -344,6 +350,8 @@ def main():
                     "taken off before the next fight)")
     ap.add_argument("--enchant", type=int, default=0, help="enchant this many hand cards at each fight's start with the console's "
                     "`enchant <ID> <amount> <hand-index>`, cycling through the sim's enchantments (each gets staged)")
+    ap.add_argument("--relic-pool", help="comma-separated relic ids --relics draws from instead of every stageable one")
+    ap.add_argument("--enchant-pool", help="comma-separated enchantments --enchant cycles through instead of all of them")
     ap.add_argument("--upgraded", action="store_true",
                     help="decks of 4 starter cards + 6 special cards + 4 others, each upgraded with p=0.5")
     args = ap.parse_args()
@@ -376,7 +384,7 @@ def main():
             if cmd.startswith("fight "):
                 for r in staged:
                     real_exec(f"relic remove {r}", settle=0.1)
-                staged[:] = random.sample(RELIC_STAGE, args.relics)
+                staged[:] = random.sample(args.relic_pool.split(",") if args.relic_pool else RELIC_STAGE, args.relics)
                 for r in staged:
                     real_exec(f"relic {r}", settle=0.3)
             return real_exec(cmd, *a, **kw)
@@ -412,7 +420,8 @@ def main():
                         # Not CLONE (no combat effect) or GOOPY: the game's Goopy.AfterCardPlayed bumps DeckVersion.Enchantment, which
                         # is null for a copy enchanted mid-fight (NullReferenceException, the play is lost); live_check's Pael's Claw
                         # check covers Goopy from the deck.
-                        ench_queue += random.sample([n for n in ENCHANTMENTS if n not in ("CLONE", "GOOPY")], len(ENCHANTMENTS) - 2)
+                        pool = args.enchant_pool.split(",") if args.enchant_pool else [n for n in ENCHANTMENTS if n not in ("CLONE", "GOOPY")]
+                        ench_queue += random.sample(pool, len(pool))
                     name = next((n for n in ench_queue if can_enchant(cid, n)), None)
                     if name is None:
                         continue
@@ -426,6 +435,7 @@ def main():
                 c = client.combat()
                 logs = defaultdict(list)  # combatId -> performed moves (summons join mid-fight)
                 snecko = None  # the round Snecko Oil was drunk: hand costs are random for the rest of it
+                enlightened = False  # Enlightenment+ played this fight: its cost cuts last the combat
                 sim = prev = None
                 print(f"[{enc} #{fight}] {sorted(staged)} " + ", ".join(f"{e['modelId']}({e['hp']})" for e in c["enemies"]))
                 while c.get("inCombat"):
@@ -476,7 +486,11 @@ def main():
                     action += "" if tgt is None else f" @{tgt['modelId']}"
                     prev = sim
                     sim = load(c, logs, prev, live_costs=snecko == c["round"] or "SNECKO_EYE" in (c.get("simRelics") or ())
-                               or any(x.get("enchantment") == "SLITHER" for x in c["player"]["hand"]))  # Slither: a random cost on draw
+                               or any(x.get("enchantment") == "SLITHER" for x in c["player"]["hand"]),  # Slither: a random cost on draw
+                               combat_costs=enlightened)
+                    if pslot is None and played == "ENLIGHTENMENT":  # its cost cut lasts the turn (+: the combat): /combat shows only costs
+                        snecko = c["round"]
+                        enlightened |= bool(hand[idx]["upgraded"])
                     if pslot is not None:
                         potions_used.add(played)
                         snecko = c["round"] if played == "SNECKO_OIL" else snecko

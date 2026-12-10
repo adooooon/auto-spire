@@ -185,12 +185,24 @@ internal static class RunBridge
             // The Future of Potions: each held potion's rolled card type (PotionToCardType), in Owner.Potions order.
             cardTypes = (ev.GetType().GetField("_cardTypes", Private)?.GetValue(ev) as Dictionary<PotionModel, CardType>)?
                 .Select(kv => new { potion = kv.Key.Id.Entry, type = kv.Value.ToString() }).ToList(),
+            // The event's own relic fields: Relic Trader's _ownedRelics / _newRelics, Wongos' _featuredItem.
+            relicFields = ev.GetType().GetFields(Private).Where(f => typeof(RelicModel).IsAssignableFrom(f.FieldType)
+                    || typeof(IEnumerable<RelicModel>).IsAssignableFrom(f.FieldType))
+                .ToDictionary(f => f.Name, f => f.GetValue(ev) switch
+                {
+                    RelicModel r => new List<string> { r.Id.Entry },
+                    IEnumerable<RelicModel> rs => rs.Select(r => r.Id.Entry).ToList(),
+                    _ => new List<string>(),
+                }),
             options = ev.CurrentOptions.Select(o => new
             {
                 key = o.TextKey,
                 locked = o.IsLocked,
                 proceed = o.IsProceed,
                 relic = o.Relic?.Id.Entry,
+                // The relics and potions its hover tips show: Ranwid's potion and relic, Stone's potion, Doll Room's dolls.
+                models = o.HoverTips.OfType<MegaCrit.Sts2.Core.HoverTips.HoverTip>().Select(t => t.CanonicalModel)
+                    .Where(m => m is RelicModel or PotionModel).Select(m => m!.Id.Entry).ToList(),
                 kills = o.WillKillPlayer?.Invoke(LocalContext.GetMe(rs)!) ?? false,
             }).ToList(),
         };

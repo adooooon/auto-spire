@@ -18,6 +18,7 @@ from env import (CARD_IDS, CHOOSE_DISCARD, CHOOSE_DONE, CHOOSE_DRAW, CHOOSE_GENE
                  MAX_HAND, POTION_ACTION, STS2CombatEnv, _ready, potion_action)
 from live import LiveGame, _cid, _event_opts
 from sim.events import Option
+from run_env import SHOP_THROW
 from run_env import (ANCIENT, CARD_INDEX, REST_CLONE, OBS_DIM as RUN_OBS_DIM, PICK, PICK_REROLL, REMOVE, REST, REST_KINDLE, REST_OPTIONS,
                      SHOP_COLORLESS_ACTION, SMITH, POTION_SKIP, drink_action, potion_take_action)
 from sim.act import COLORLESS_PRICE, OBTAIN_DECK, OBTAIN_ENCHANT, QUEST_CARD, SHOP_COLORLESS, SHOP_SLOTS, Run
@@ -270,14 +271,24 @@ class Check:
                 assert p["hp"] == min(max_hp, before["hp"] - opt.hp_loss + opt.heal + max(opt.max_hp, 0)), ("hp", before["hp"], p["hp"], opt)
             if opt.relic != "BAG" and not opt.fight:  # a fight's Monster-room rewards pay gold too
                 assert p["gold"] - before["gold"] == int(opt.gold), ("gold", before["gold"], p["gold"], opt)
-            held = {r["id"] for r in p["relics"]}
-            if opt.relic == "BAG":
-                assert len(held) == len(before["relics"]) + 1, (before["relics"], held)
+            held = [r["id"] for r in p["relics"]]
+            if opt.relic == "BAG":  # a bag relic (2 for Ranwid's relic), less a traded one
+                assert len(held) == len(before["relics"]) + opt.relic_n - bool(opt.relic_lost), (before["relics"], held)
             elif opt.relic:
                 assert opt.relic in held, (opt.relic, held)
+            if opt.relic_lost:
+                assert opt.relic_lost not in held, (opt.relic_lost, held)
+            if opt.potion:
+                assert opt.potion in s["potionSlots"], s["potionSlots"]
+            if opt.downgrade:
+                ups = sum(c["upgraded"] for c in before["deck"])
+                assert sum(c["upgraded"] for c in p["deck"]) == ups - (ups > 0), (before["deck"], p["deck"])
+            n_card = 2 if (event, option) == ("ZEN_WEAVER", 0) else 1  # Breathing Techniques adds 2 Enlightenment
             if opt.card and opt.card != QUEST_CARD:  # an added card or curse, or a transform's fixed result
-                assert Counter(map(base_id, deck1))[opt.card] == Counter(map(base_id, deck0))[opt.card] + 1, (opt.card, deck1)
-            size = len(deck0) + (opt.card is not None and opt.prompt != "transform" and opt.card != QUEST_CARD)
+                assert Counter(map(base_id, deck1))[opt.card] == Counter(map(base_id, deck0))[opt.card] + n_card, (opt.card, deck1)
+            size = len(deck0) + n_card * (opt.card is not None and opt.prompt != "transform" and opt.card != QUEST_CARD)
+            if opt.reward_type and not opt.reward_cards:  # Infested Automaton: one card of that kind, straight to the deck
+                assert len(deck1) == size + 1, (deck0, deck1)
             if opt.prompt == "remove":
                 assert len(deck1) == size - opt.prompt_n, (len(deck0), len(deck1), opt)
             elif opt.prompt == "transform":
@@ -369,6 +380,204 @@ class Check:
                                      ("TEA_MASTER", 0, self.give("gold 200")), ("THE_FUTURE_OF_POTIONS", 0, self.give("potion FIRE_POTION", "potion BLOCK_POTION")),
                                      ("THIS_OR_THAT", 0, None), ("THIS_OR_THAT", 1, None)):
             self.event_option(event, option, None, setup, tag=" (Act 2)")
+        # The Act 2 events plan: every option of the 16 Act 2 events, then the pages, the knight and the new pieces.
+        rich, potion = self.give("gold 300"), self.give("potion FIRE_POTION")
+        trade = self.relics("ANCHOR", "VAJRA", "PEN_NIB", "NUNCHAKU", "HAPPY_FLOWER")
+        for event, option, setup, expect in (
+                ("AMALGAMATOR", 0, None, None), ("AMALGAMATOR", 1, None, None),
+                ("INFESTED_AUTOMATON", 0, None, None), ("INFESTED_AUTOMATON", 1, None, None),
+                ("LOST_WISP", 0, None, None), ("LOST_WISP", 1, None, None),
+                ("RANWID_THE_ELDER", 0, self.both(rich, potion, trade), None), ("RANWID_THE_ELDER", 1, self.both(rich, potion, trade), None),
+                ("RANWID_THE_ELDER", 2, self.both(rich, potion, trade), None),
+                ("RELIC_TRADER", 0, trade, None), ("RELIC_TRADER", 1, trade, None), ("RELIC_TRADER", 2, trade, None),
+                ("BUGSLAYER", 0, None, None), ("BUGSLAYER", 1, None, None),
+                ("SPIRIT_GRAFTER", 0, None, None), ("SPIRIT_GRAFTER", 1, None, None),
+                ("ZEN_WEAVER", 0, rich, None), ("ZEN_WEAVER", 1, rich, None), ("ZEN_WEAVER", 2, rich, None),
+                ("COLOSSAL_FLOWER", 0, None, None), ("FIELD_OF_MAN_SIZED_HOLES", 0, None, None), ("FIELD_OF_MAN_SIZED_HOLES", 1, None, None),
+                ("POTION_COURIER", 0, self.give("potion FIRE_POTION"), None), ("POTION_COURIER", 1, self.give("potion FIRE_POTION"), None),
+                ("STONE_OF_ALL_TIME", 0, potion, None), ("STONE_OF_ALL_TIME", 1, potion, None),
+                ("SYMBIOTE", 0, None, None), ("SYMBIOTE", 1, None, None),
+                ("DOLL_ROOM", 0, None, self.doll), ("DOLL_ROOM", 1, None, self.doll), ("DOLL_ROOM", 2, None, self.doll),
+                ("THE_LANTERN_KEY", 0, None, None),
+                ("WELCOME_TO_WONGOS", 0, rich, None), ("WELCOME_TO_WONGOS", 1, rich, None), ("WELCOME_TO_WONGOS", 2, rich, None),
+                ("WELCOME_TO_WONGOS", 3, self.both(rich, lambda: self.client.set_deck(starter_deck() + ["SHRUG_IT_OFF+"])), None)):
+            self.event_option(event, option, expect, self.both(self.strip, setup) if setup else self.strip)  # no bag relic left over
+        self.run("Act 2 event: Colossal Flower to Pollinous Core", self.flower)
+        self.run("Act 2 event: The Lantern Key's knight and its key", self.lantern)
+        self.run("Act 2 pieces: Pollinous Core, Daughter of the Wind, Lost Wisp, Mr. Struggles", self.act2_relics)
+        self.run("Act 2 pieces: Perfect Fit, Vigorous, Corrupted", self.act2_enchants)
+        self.run("Act 2 pieces: Enlightenment, Exterminate, Metamorphosis, Squash", self.act2_cards)
+        self.run("Act 2 pieces: Foul Potion in a fight", self.foul_fight)
+        self.run("Act 2 pieces: Foul Potion thrown in a shop", self.foul_shop)
+        self.run("Act 2 pieces: Bing Bong copies a card reward", self.bing_bong)
+        self.run("Act 2 pieces: Wongo's Mystery Ticket after 5 fights", self.ticket)
+
+    def relics(self, *names: str):
+        """A setup that adds relics with `relic`; they come off again after the check."""
+        def setup():
+            for r in names:
+                self.staged.append(r)
+                self.do(f"relic {r}", settle=0.3)
+        return setup
+
+    @staticmethod
+    def both(*setups):
+        def setup():
+            for f in setups:
+                f()
+        return setup
+
+    @staticmethod
+    def doll(before, p, d, s):
+        from sim.act import DOLLS
+        new = Counter(r["id"] for r in p["relics"]) - Counter(r["id"] for r in before["relics"])
+        assert list(new) and set(new) <= set(DOLLS), new
+
+    def flower(self) -> None:
+        """Reach Deeper twice (5, then 6 damage; the options follow the digs), then Pollinous Core (7 damage, the relic)."""
+        self.do("heal 999")
+        s = self.open_event("COLOSSAL_FLOWER")
+        g = self.game
+        for dig in range(3):
+            g.run.sync(s)
+            p, d = s["player"], s["details"]
+            opts = _event_opts("COLOSSAL_FLOWER", d, g.run)
+            assert g.run.flower_digs == dig and opts == Run._flower_opts(g.run), (dig, opts)
+            self.do("option 1", settle=0.5)
+            s = self.wait(lambda s: s["player"]["hp"] == p["hp"] - opts[1].hp_loss, f"dig {dig + 1}")
+        assert "POLLINOUS_CORE" in {r["id"] for r in s["player"]["relics"]}, s["player"]["relics"]
+        self.staged.append("POLLINOUS_CORE")
+        self.leave_event()
+
+    def lantern(self) -> None:
+        """Keep the Key: one Fight option; the knight (101 HP, Strength and Plating 6) fights in the event; after the win
+        (by console) the rewards hold the Lantern Key as a special card reward, which live.py offers the run model."""
+        self.do("heal 999")
+        s = self.open_event("THE_LANTERN_KEY")
+        self.do("option 1", settle=0.5)
+        s = self.wait(lambda s: s.get("details") and len(s["details"]["options"]) == 1, "the Keep the Key page")
+        g = self.game
+        g.run.sync(s)
+        assert _event_opts("THE_LANTERN_KEY", s["details"], g.run) == [Option(fight=True, card=QUEST_CARD)], s["details"]
+        self.do("option 0", settle=1.0)
+        c = self.client.wait_for(_ready, timeout=30.0)
+        (k,) = [e for e in c["enemies"] if e.get("isAlive")]
+        assert (k["modelId"], k["maxHp"], power(k, "StrengthPower"), power(k, "PlatingPower")) == ("MYSTERIOUS_KNIGHT", 101, 6, 6), k
+        self.finish_fight()
+        s = self.wait(lambda s: s["screen"] == "rewards", "the rewards")
+        assert "SpecialCardReward" in [r["type"] for r in s["rewards"]], s["rewards"]
+        model, g.run_model = g.run_model, Fixed(first_pick)  # take the cards (the key too), skip the potions
+        try:
+            self.leave_event()
+        finally:
+            g.run_model = model
+        assert "LANTERN_KEY" in pile(self.client.state()["player"], "deck"), pile(self.client.state()["player"], "deck")
+
+    def act2_relics(self) -> None:
+        """Each relic in a fight, against the sim from the same live state: play a Strike, end the turn, then another turn."""
+        for relic in ("POLLINOUS_CORE", "DAUGHTER_OF_THE_WIND", "LOST_WISP", "MR_STRUGGLES"):
+            env, c = self.relic_fight(relic)
+            hand = pile(c["player"], "hand")
+            if relic == "LOST_WISP":
+                self.do("card INFLAME Hand")
+                c = self.client.wait_for(_ready, timeout=15.0)
+                hand = pile(c["player"], "hand")
+            first = hand.index("INFLAME" if relic == "LOST_WISP" else "STRIKE_IRONCLAD") * MAX_ENEMIES
+            env, senv = self.mirror(c, [first, END_TURN, END_TURN])
+            self.same_enemies(env, senv)
+            self.finish_fight()
+
+    @staticmethod
+    def same_enemies(env, senv) -> None:
+        lp, sp = env._combat["player"], senv._combat["player"]
+        assert (lp["hp"], lp["block"]) == (sp["hp"], sp["block"]), ((lp["hp"], lp["block"]), (sp["hp"], sp["block"]))
+        assert [(e["hp"], e["block"]) for e in env._combat["enemies"]] == [(e["hp"], e["block"]) for e in senv._combat["enemies"]]
+        assert len(pile(lp, "hand")) == len(pile(sp, "hand")), (pile(lp, "hand"), pile(sp, "hand"))
+
+    def act2_enchants(self) -> None:
+        """A Vigorous 8 and a Corrupted Strike played live and in the sim; Perfect Fit through Field's prompt is the event check."""
+        for name, amount in (("VIGOROUS", 8), ("CORRUPTED", 1)):
+            env, c = self.relic_fight()
+            i = pile(c["player"], "hand").index("STRIKE_IRONCLAD")
+            self.do(f"enchant {name} {amount} {i}", settle=0.5)
+            c = self.client.wait_for(_ready, timeout=15.0)
+            assert c["player"]["hand"][i].get("enchantment") == name, c["player"]["hand"][i]
+            env, senv = self.mirror(c, [i * MAX_ENEMIES])
+            self.same_enemies(env, senv)
+            self.finish_fight()
+
+    def act2_cards(self) -> None:
+        """Each card played live and in the sim from the same state. Metamorphosis shuffles random Attacks in: only their count."""
+        for card in ("ENLIGHTENMENT", "EXTERMINATE", "METAMORPHOSIS", "SQUASH"):
+            self.client.set_deck(starter_deck())
+            env, combat, a = self.fight_with(card)
+            env, senv = self.mirror(combat, [a])
+            self.same_enemies(env, senv)
+            if card == "METAMORPHOSIS":
+                lp, sp = env._combat["player"], senv._combat["player"]
+                assert len(pile(lp, "drawPile")) == len(pile(sp, "drawPile")), (pile(lp, "drawPile"), pile(sp, "drawPile"))
+            else:
+                self.same_piles(env, senv)
+            self.finish_fight()
+
+    def foul_fight(self) -> None:
+        """12 to everyone, the player too."""
+        combat = self.potion_fight(("FOUL_POTION",))
+        env, senv = self.mirror(combat, [POTION_ACTION])
+        self.same_enemies(env, senv)
+        self.finish_fight()
+
+    def foul_shop(self) -> None:
+        """At a merchant the run policy may throw it (SHOP_THROW): live.py's do_shop sends it as `potion <slot>`; +100 gold."""
+        self.clear_potions()
+        self.do("potion FOUL_POTION", settle=0.5)
+        s = self.open_shop()
+        g, gold = self.game, s["player"]["gold"]
+        g.run.sync(s)
+        model, g.run_model = g.run_model, Fixed(lambda m: SHOP_THROW)
+        try:
+            g.do_shop(s["details"])
+        finally:
+            g.run_model = model
+        s = self.wait(lambda s: "FOUL_POTION" not in s["potionSlots"], "the throw")
+        assert s["player"]["gold"] == gold + 100 and s["screen"] == "shop", (gold, s["player"]["gold"], s["screen"])
+        self.do("proceed")
+        self.wait(lambda s: s["screen"] == "map", "the map")
+
+    def bing_bong(self) -> None:
+        """Bing Bong: a card taken from a reward comes with a copy."""
+        self.strip()
+        self.staged.append("BING_BONG")
+        self.do("relic BING_BONG", settle=0.5)
+        n = Counter(pile(self.client.state()["player"], "deck"))
+        self.do("fight NIBBITS_WEAK", settle=0.5)
+        self.client.wait_for(_ready, timeout=30.0)
+        self.finish_fight()
+        s = self.wait(lambda s: s["screen"] == "rewards", "the rewards")
+        g = self.game
+        model, g.run_model = g.run_model, Fixed(first_pick)
+        try:
+            self.leave_event()
+        finally:
+            g.run_model = model
+        new = Counter(pile(self.client.state()["player"], "deck")) - n
+        assert len(new) == 1 and list(new.values()) == [2], new
+
+    def ticket(self) -> None:
+        """Wongo's Mystery Ticket: nothing after 4 fights, 3 relics on the 5th fight's rewards."""
+        self.strip()
+        self.staged.append("WONGOS_MYSTERY_TICKET")
+        self.do("relic WONGOS_MYSTERY_TICKET", settle=0.5)
+        for k in range(5):
+            n = len(self.client.state()["player"]["relics"])
+            self.do("fight NIBBITS_WEAK", settle=0.5)
+            self.client.wait_for(_ready, timeout=30.0)
+            self.finish_fight()
+            s = self.wait(lambda s: s["screen"] == "rewards", "the rewards")
+            relics = [r for r in s["rewards"] if r["type"] == "RelicReward"]
+            assert len(relics) == (3 if k == 4 else 0), (k, s["rewards"])
+            self.staged += [r["relic"] for r in relics]
+            self.leave_rewards()
 
     @staticmethod
     def gained(card: str):
