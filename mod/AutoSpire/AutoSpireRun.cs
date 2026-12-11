@@ -191,7 +191,7 @@ internal static class RunBridge
                 .ToDictionary(f => f.Name, f => f.GetValue(ev) switch
                 {
                     RelicModel r => new List<string> { r.Id.Entry },
-                    IEnumerable<RelicModel> rs => rs.Select(r => r.Id.Entry).ToList(),
+                    IEnumerable<RelicModel> list => list.Select(r => r.Id.Entry).ToList(),
                     _ => new List<string>(),
                 }),
             options = ev.CurrentOptions.Select(o => new

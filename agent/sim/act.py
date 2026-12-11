@@ -74,7 +74,9 @@ TAGS = {"NIBBITS_WEAK": {"Nibbit"}, "SLIMES_WEAK": {"Slimes"}, "SHRINKER_BEETLE_
 
 
 # Byrdonis Egg and Spoils Map are Unplayable cards that pay off outside what Act 1 models. A Wound does the same
-# in a fight. ponytail: shares Wound's observation slot; give them their own ids if the egg's hatch or Act 2 is modeled.
+# in a fight. ponytail: shares Wound's observation slot; The Lantern Key reuses it
+# too; nothing in the sim keys on the Status type in a way that makes own ids easier, so they wait until a quest
+# card's payoff is modeled.
 QUEST_CARD = "WOUND"
 
 
@@ -1247,6 +1249,8 @@ class Run:
     def tradable(self, relic: str) -> bool:
         """RelicModel.IsTradable: not used up, no on-pickup effect, not Starter / Event / Ancient. (Melted and pet relics:
         none are modeled; the starter relic isn't in self.relics.)"""
+        # ponytail: `relic in RELICS` makes an unmodeled held relic (only Miniature Tent outside Ancients) untradable, so
+        # Relic Trader / Ranwid count one fewer tradable relic than the game. Upgrade path: model the relic.
         return (relic in RELICS and relic not in ANCIENT_RELICS and relic not in EVENT_RELICS and relic not in UPON_PICKUP
                 and not (relic == "LIZARD_TAIL" and self.relic_state.get("lizard_used")))
 

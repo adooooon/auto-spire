@@ -47,10 +47,10 @@ All are in Act 2's pool (`HIVE_EVENT_ALLOWED`); "Act 2 only" marks shared events
 
 | Event | IsAllowed | Options |
 |---|---|---|
-| Amalgamator | ≥ 2 removable Basic Strikes and ≥ 2 removable Basic Defends (sim: always, fix) | Combine Strikes: remove 2 Basic Strikes (prompt), add Ultimate Strike. Combine Defends: same with Defends, add Ultimate Defend. |
+| Amalgamator | ≥ 2 removable Basic Strikes and ≥ 2 removable Basic Defends | Combine Strikes: remove 2 Basic Strikes (prompt), add Ultimate Strike. Combine Defends: same with Defends, add Ultimate Defend. |
 | Infested Automaton | always | Study: add a random Power from the Ironclad pool (default odds, the creation path's NoUpgradeRoll rules apply). Touch Core: add a random 0-cost (not X-cost) card from the Ironclad pool. |
 | Lost Wisp | always | Claim: add Decay, gain the Lost Wisp relic. Search: gain [60 ± 15] gold. |
-| Ranwid the Elder | Act 2 only; gold ≥ 100, a potion, a tradable relic (sim: always, fix) | Potion: give a random held potion (named when the event starts), gain a bag relic. Gold: pay 100, gain a bag relic. Relic: give a random tradable relic (named when the event starts), gain 2 bag relics. Potions can't be used or discarded during the event. |
+| Ranwid the Elder | Act 2 only; gold ≥ 100, a potion, a tradable relic | Potion: give a random held potion (named when the event starts), gain a bag relic. Gold: pay 100, gain a bag relic. Relic: give a random tradable relic (named when the event starts), gain 2 bag relics. Potions can't be used or discarded during the event. |
 | Relic Trader | Act 2 only; ≥ 5 tradable relics (sim: ≥ 5 relics, fix) | 3 trades, each: lose a named owned relic (3 random tradable ones), gain a named new relic (3 bag relics, pulled when the event starts). |
 
 **One small addition each**
@@ -59,9 +59,9 @@ All are in Act 2's pool (`HIVE_EVENT_ALLOWED`); "Act 2 only" marks shared events
 |---|---|---|
 | Bugslayer | always | Extermination: add Exterminate. Squash: add Squash. |
 | Spirit Grafter | always | Let It In: heal 25, add Metamorphosis. Rejection: upgrade 1 (prompt), then 10 HP. |
-| Zen Weaver | gold ≥ 125 (sim: always, fix) | Breathing Techniques: pay 50, add 2 Enlightenment. Emotional Awareness: remove 1 (prompt), pay 125. Arachnid Acupuncture: remove 2 (prompt), pay 250 (locked if gold < 250). |
+| Zen Weaver | gold ≥ 125 | Breathing Techniques: pay 50, add 2 Enlightenment. Emotional Awareness: remove 1 (prompt), pay 125. Arachnid Acupuncture: remove 2 (prompt), pay 250 (locked if gold < 250). |
 | Colossal Flower | HP ≥ 19 | Up to 3 pages. Page 1: Extract (35 gold) or Reach Deeper (5 HP). Page 2: Extract (75 gold) or Reach Deeper (6 HP). Page 3: Extract Instead (135 gold) or Pollinous Core (7 HP, gain the relic). |
-| Field of Man-Sized Holes | a card that can take Perfect Fit (sim: always, fix) | Resist: remove 2 (prompt), add Normality. Enter Your Hole: Perfect Fit on 1 (enchant prompt). |
+| Field of Man-Sized Holes | a card that can take Perfect Fit | Resist: remove 2 (prompt), add Normality. Enter Your Hole: Perfect Fit on 1 (enchant prompt). |
 | Potion Courier | Act 2 only | Grab Potions: 3 Foul Potion offers. Ransack: 1 random Uncommon potion offer (Ironclad + shared pools, `PlayerRng.Rewards`). |
 | Stone of All Time | Act 2 only; a potion | Lift: discard a random held potion (named when the event starts), +10 max HP. Push: 6 HP, then Vigorous 8 on 1 Attack (enchant prompt; locked if nothing can take it). Potions can't be used or discarded during the event. |
 | Symbiote | Act 2 only | Approach: Corrupted on 1 Attack (enchant prompt; locked if nothing can take it). Kill With Fire: transform 1 (prompt). |
@@ -90,7 +90,7 @@ The builder reads each file for exact values, upgrades and hooks.
   - **Daughter of the Wind**: playing an Attack gives 1 Block.
   - **Mr. Struggles**: at the start of each turn, deal damage equal to the turn number to all enemies.
   - **Bing Bong**: every card added to the deck is added again as a copy (copies don't copy).
-  - **Wongo's Mystery Ticket**: after 5 combats, the next combat's rewards include 3 extra relics; then it is used up.
+  - **Wongo's Mystery Ticket**: the 5th combat's own rewards include 3 extra relics (AfterCombatEnd counts before ModifyRewards); then it is used up.
 - **Enchantments**
   - **Perfect Fit**: when the draw pile is reshuffled (not the first shuffle), the card goes on top.
   - **Vigorous N**: the card's attacks deal +N damage until it's played; then it is disabled. Whether that resets each combat comes from the source.
