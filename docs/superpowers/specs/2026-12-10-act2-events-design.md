@@ -151,3 +151,21 @@ The builder reads each file for exact values, upgrades and hooks.
 - How Bing Bong, the Mystery Ticket and Foul Potion's shop throw hook into the sim and run env.
 - Mod changes and the console commands used for live checks.
 - Any rule detail the tables summarize, read from the source.
+
+## Results
+
+Eval: `run.py --maps generated --runs 500 --n 16` with the grown, untrained g7 pair (`ppo_sts2_sim_act2ev_g7` / `_run_g7`): the r3 pair with the new inputs added, not trained on the new events. Log `.superpowers/act2events/eval500.log`. Exit 0, `stuck=0`. The next step is retrain 4.
+
+| | Act 1 | Act 2 | Act 2 boss won | Avg floor |
+|---|---|---|---|---|
+| r3 (retrain 3) | 96.2% | 52.0% | 62.4% (1500-run report) | 14.1 |
+| **g7 (Act 2 events, grown)** | **96.2%** | **55.8%** | **279 / 423 (66.0%)** | **14.1** |
+
+- **Act 1 is unchanged** from r3 (96.2%, above the 94% floor), as expected: Act 1 states look the same to the grown models.
+- **Act 2 rose** (52.0% to 55.8%) with the new events chosen by models that haven't seen them. Both runs are 500 runs, so a few points is within noise.
+- **The boss rate is not the same measurement as r3's 62.4%.** r3's came from a separate 1500-run boss report. Here it is Act 2 clears / (clears + deaths at A2 Boss) in this 500-run eval: 279 clears (55.8% of 500) and 144 boss deaths.
+- **Deaths by room:** A2 Boss 144, A2 Monster 34, A2 Elite 24, A1 Boss 11, A1 Elite 5, A1 Monster 3. No run died in an event.
+- **Events:** 3.47 per run, 95% modeled.
+- **New events' option shares** (first / second / third option; n = decisions in the 500 runs): Amalgamator 35/65/0 of 37, Infested Automaton 32/68/0 of 41, Lost Wisp 45/55/0 of 42, Ranwid the Elder 0/56/44 of 16, Relic Trader 12/12/75 of 8, Bugslayer 23/77/0 of 39, Spirit Grafter 16/84/0 of 32, Zen Weaver 24/19/57 of 21, Colossal Flower 7/93/0 of 81 (every page), Field of Man-Sized Holes 22/78/0 of 32, Potion Courier 37/63/0 of 35, Stone of All Time 70/30/0 of 37, Symbiote 62/38/0 of 47, Doll Room 4/22/74 of 101, The Lantern Key 52/48/0 of 65, Welcome to Wongos 11/29/21 of 28 (the log prints three shares; the remaining 39% is the 4th option, Leave).
+- **Costly blind choices:** Doll Room's Examine (the third option, 15 HP) is taken 74% of the time, and Colossal Flower's "Reach Deeper" 93% (HP at every page). The Lantern Key's Keep (the Mysterious Knight fight) is taken 48%. None showed up as deaths in an event; the Act 2 total still rose.
+- The retrain is the real test. The live results are in `docs/modding-approach.md` (2026-12-10).

@@ -647,6 +647,37 @@ Known shortcuts are marked `ponytail:` in `engine.py` and `act.py` (grep for the
 - **Gold:** `GainGold` truncates decimals. Jungle Maze deals its damage first, so dying there pays no gold.
 - **Sim shortcut:** the egg and the map act as a Wound in fights, which behaves the same and needs no new card id.
 
+### Act 2 events
+
+16 more events play in Act 2 only, so 23 of its 26 are modeled (the other 3, Colorful Philosophers, Crystal Sphere and Fake Merchant, are empty rooms). The rules are in `Run.start_event` / `Run.choose_event` (`agent/sim/act.py`); `IsAllowed` is in `HIVE_EVENT_ALLOWED` (`agent/sim/events.py`). HP losses are unblockable. "Bag relic" is the next relic from the front of the relic bag. "Prompt" is the deck prompt (remove, upgrade, transform, enchant). Live results: `docs/modding-approach.md` (2026-12-10).
+
+| Event | Allowed when | Options |
+|---|---|---|
+| Amalgamator | 2+ removable Basic Strikes and 2+ removable Basic Defends | remove 2 Strikes, Ultimate Strike / remove 2 Defends, Ultimate Defend |
+| Infested Automaton | always | a random Power from the Ironclad pool / a random 0-cost (not X) card from it |
+| Lost Wisp | always | Decay and the Lost Wisp relic / 60±15 gold |
+| Ranwid the Elder | gold >= 100, a potion, a tradable relic | give a random held potion (named when the event opens), a bag relic / pay 100, a bag relic / give a random tradable relic (named), 2 bag relics |
+| Relic Trader | 5+ tradable relics | three trades: lose a named tradable relic, gain a named bag relic (all six named when the event opens) |
+| Bugslayer | always | Exterminate / Squash |
+| Spirit Grafter | always | heal 25, Metamorphosis / upgrade 1, then 10 HP |
+| Zen Weaver | gold >= 125 | pay 50, 2 Enlightenment / remove 1, pay 125 / remove 2, pay 250 (locked if short) |
+| Colossal Flower | HP >= 19 | page 1: 35 gold / 5 HP; page 2: 75 gold / 6 HP; page 3: 135 gold / 7 HP and Pollinous Core. Gold ends it; HP goes to the next page |
+| Field of Man-Sized Holes | a card that can take Perfect Fit | remove 2, Normality / Perfect Fit on 1 |
+| Potion Courier | always | 3 Foul Potions / 1 random Uncommon potion (Ironclad and shared pools) |
+| Stone of All Time | a potion | discard a random held potion (named when the event opens), +10 max HP / 6 HP, then Vigorous 8 on 1 Attack (locked if none can take it) |
+| Symbiote | always | Corrupted on 1 Attack (locked if none can take it) / transform 1 |
+| Doll Room | always | a random doll / 5 HP, pick 1 of 2 random dolls / 15 HP, pick 1 of all 3 (Daughter of the Wind, Mr. Struggles, Bing Bong) |
+| The Lantern Key | always | 100 gold / Keep: a second page with one option, the Mysterious Knight fight |
+| Welcome to Wongos | gold >= 100 | pay 100, a Common shop relic / pay 200, a named Rare shop relic / pay 300, Wongo's Mystery Ticket / leave: a random upgraded card is downgraded. Paid options are locked if unaffordable |
+
+- **Potions and relics held:** Ranwid and Stone name the item they take when the event opens, and potions can't be used or discarded during them.
+- **The Lantern Key's fight** is a Monster room (`MYSTERIOUS_KNIGHT_EVENT`): a Flail Knight with 101 HP, +6 Strength and 6 Plating at the start. Winning gives the room's normal rewards and a Lantern Key card, then the event ends. The Lantern Key is an Unplayable Quest card whose effects are in Act 3, so it is dead in Acts 1-2.
+- **New cards:** Squash (1 energy, 10 damage and 2 Vulnerable; 12 and 3 upgraded), Exterminate (1 energy, 3 damage x4 to all enemies; 4 x4 upgraded), Metamorphosis (2 energy, Exhaust, adds 3 random Ironclad Attacks to the draw pile, free this combat; 5 upgraded), Enlightenment (0 energy, Exhaust, hand cards cost at most 1 this turn; this combat upgraded), Ultimate Strike and Ultimate Defend, Normality, Decay, and the Lantern Key.
+- **New relics:** Pollinous Core (every 4th turn, draw 2 more), Lost Wisp (playing a Power deals 8 damage to all enemies), Daughter of the Wind (playing an Attack gives 1 Block), Mr. Struggles (each turn start, damage equal to the turn number to all enemies), Bing Bong (every card added to the deck is added again; copies don't copy), Wongo's Mystery Ticket (after 5 combats, the next combat's rewards include 3 more relics; then it is used up). Event relics are never in a relic bag.
+- **New enchantments:** Perfect Fit (a reshuffled draw pile, not the first shuffle, puts the card on top), Vigorous N (the card's attacks deal +N damage until it is played, then it is disabled), Corrupted (the Attack deals 1.5x and costs 2 HP to play).
+- **Foul Potion:** in combat, 12 damage to every non-pet creature, the player too. At a shop it can be thrown for 100 gold (`Run.throw_foul`, a shop action in the run env).
+- **Sim shortcut:** Wongo points and their badge relic are not modeled (`ponytail:` in `act.py`), so the badge is never given.
+
 ## Card choices
 
 Headbutt, Burning Pact, Brand, Armaments and True Grit+ ask the player to choose another card. Both the sim and live play answer them.
@@ -735,7 +766,7 @@ The sim runs on through the Hive, and its run ends at the Act 2 boss. Fights are
   - New `EncounterTag`s: Workers (Bowlbugs, Slumbering Beetle), Chomper, Exoskeletons.
 - **Monsters:** 26, listed in `HIVE_MONSTERS`.
 - **Thieving Hopper** steals only cards that are in the deck. A generated card has no `DeckVersion`, so it's never taken.
-- **Events:** 26 can appear (`HIVE_EVENT_ALLOWED` in `agent/sim/events.py`). The 7 shared with Act 1 (Slippery Bridge and the 6 above) are modeled; Act 2's own are empty rooms in the sim.
+- **Events:** 26 can appear (`HIVE_EVENT_ALLOWED` in `agent/sim/events.py`). 23 are modeled: the 7 shared with Act 1 (Slippery Bridge and the 6 above) and 16 Act 2 events ("Act 2 events" under Events); Colorful Philosophers, Crystal Sphere and Fake Merchant are empty rooms.
 - **Sim shortcut:** `IsAllowed` conditions that need state the sim lacks, such as Ranwid's relics or Fake Merchant, always count as true.
 
 ## Relics, Neow and Ancients
