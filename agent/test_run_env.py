@@ -1267,6 +1267,20 @@ assert env.decision == "deck" and env.run.shears_damage == 16
 env.step(REMOVE + CARD_INDEX["BASH"])
 assert env.decision == "path" and env.run.hp == hp - 16 and env.run.shears_damage == 0 and env.run.deck_prompt is None
 
+# A death as a deck prompt closes ends the run with a readable obs (retrain 4 stage B crashed reading the closed prompt).
+env = fresh()
+env.run.deck[:], env.run.hp = ["BASH", "GREED"], 10
+choose_relic(env, "PRECARIOUS_SHEARS")
+o, rew, done, trunc, info = env.step(REMOVE + CARD_INDEX["BASH"])  # the Shears' 16 lands as its prompt closes
+assert done and env.run.hp <= 0
+env = fresh()
+env.run.deck[:] = ["BASH", "GREED"]
+choose_relic(env, "PRECARIOUS_SHEARS")
+env.run.shears_damage, env.run.upgrade_damage = 0, env.run.hp
+env.run.pending.append(("deck", ("upgrade", 1)))  # queued behind it: nothing upgradable, so it closes unopened and kills
+o, rew, done, trunc, info = env.step(REMOVE + CARD_INDEX["BASH"])
+assert done and env.run.hp <= 0
+
 # Glass Eye queues 5 card picks (the 5th is rare), then the path.
 env = fresh()
 choose_relic(env, "GLASS_EYE")

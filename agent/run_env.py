@@ -239,8 +239,8 @@ class RunPolicyEnv(gym.Env):
         """The next queued reward is the decision, else back to where the rewards started."""
         self.rerollable = False  # only the first card reward of a fight can be rerolled
         reward = self.run.next_reward()
-        if self.run.hp <= 0:  # a prompt that closed unopened still hurts (Spirit Grafter's Rejection, Precarious Shears)
-            self.done = True
+        if self.run.hp <= 0:  # a closing prompt still hurts (Spirit Grafter's Rejection, Precarious Shears): no prompt is left open
+            self.done, self.decision = True, self.back
         elif reward is None:
             self.decision = self.back
         elif reward[0] == "cards":
@@ -333,9 +333,7 @@ class RunPolicyEnv(gym.Env):
             self._advance()
         elif self.decision == "deck":
             self.run.deck_pick(CARD_IDS[a - REMOVE])
-            if self.run.hp <= 0:  # Precarious Shears lands when its prompt closes
-                self.done = True
-            elif self.run.deck_prompt is None:
+            if self.run.deck_prompt is None:  # closed (Precarious Shears lands then; _advance ends a run it kills)
                 self._advance()
         elif self.decision == "pick" and a == PICK_REROLL:
             self.offered, self.rerollable = self.run.reroll(**self.reroll_kw), False
