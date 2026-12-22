@@ -160,6 +160,7 @@ Eval: `run.py --maps generated --runs 500 --n 16` with the grown, untrained g7 p
 |---|---|---|---|---|
 | r3 (retrain 3) | 96.2% | 52.0% | 62.4% (1500-run report) | 14.1 |
 | **g7 (Act 2 events, grown)** | **96.2%** | **55.8%** | **279 / 423 (66.0%)** | **14.1** |
+| r4 (retrain 4, from g7) | 94.6% | 49.8% | 249 / 400 (62.3%); 1500-run report 794 / 1216 (65.3%) | 14.1 |
 
 - **Act 1 is unchanged** from r3 (96.2%, above the 94% floor), as expected: Act 1 states look the same to the grown models.
 - **Act 2 rose** (52.0% to 55.8%) with the new events chosen by models that haven't seen them. Both runs are 500 runs, so a few points is within noise.
@@ -169,3 +170,4 @@ Eval: `run.py --maps generated --runs 500 --n 16` with the grown, untrained g7 p
 - **New events' option shares** (first / second / third option; n = decisions in the 500 runs): Amalgamator 35/65/0 of 37, Infested Automaton 32/68/0 of 41, Lost Wisp 45/55/0 of 42, Ranwid the Elder 0/56/44 of 16, Relic Trader 12/12/75 of 8, Bugslayer 23/77/0 of 39, Spirit Grafter 16/84/0 of 32, Zen Weaver 24/19/57 of 21, Colossal Flower 7/93/0 of 81 (every page), Field of Man-Sized Holes 22/78/0 of 32, Potion Courier 37/63/0 of 35, Stone of All Time 70/30/0 of 37, Symbiote 62/38/0 of 47, Doll Room 4/22/74 of 101, The Lantern Key 52/48/0 of 65, Welcome to Wongos 11/29/21 of 28 (the log prints three shares; the remaining 39% is the 4th option, Leave).
 - **Costly blind choices:** Doll Room's Examine (the third option, 15 HP) is taken 74% of the time, and Colossal Flower's "Reach Deeper" 93% (HP at every page). The Lantern Key's Keep (the Mysterious Knight fight) is taken 48%. None showed up as deaths in an event; the Act 2 total still rose.
 - The retrain is the real test. The live results are in `docs/modding-approach.md` (2026-12-10).
+- **Retrain 4 did not beat g7** (2026-12-22; log `.superpowers/queue/r4_eval.log`, boss report `r4_report.log`). Act 1 fell 96.2 to 94.6% and Act 2 55.8 to 49.8%, with the same 500-run eval. Act 2's drop is about 2.7 standard errors, so probably real. On the same measurement the boss fell 66.0 to 62.3%. The separate 1500-run boss report (Kaiser Crab 54%, Knowledge Demon 68%, The Insatiable 73%) gives 65.3%, against r3's 62.4% on that report. Deaths: A2 Boss 151, A2 Monster 48, A2 Elite 25, A1 Boss 22. g7 stays the best pair; retrain 5 starts from g7, not r4.
